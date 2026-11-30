@@ -1,0 +1,64 @@
+#!/usr/bin/python3
+"""Grok Bot on Linux: hide the app's own close/minimize/maximize buttons, because the window
+manager's title bar (forced back on by force-titlebars) already has them.
+
+Grok Bot asks for a frameless window on Linux and draws its own buttons (class
+sand-window-controls). This adds one CSS rule to its index.html inside app.asar, rewriting the
+archive with the new size, offsets and SHA-256 integrity. Idempotent; keeps the original as
+app.asar.orig-<version>. Runs after every apt run (an update brings a fresh app.asar).
+"""
+import hashlib, json, os, shutil, struct, sys
+
+ASAR = sys.argv[1] if len(sys.argv) > 1 else "/opt/Grok Bot/resources/app.asar"
+MARK = b"<!-- babbage: native title bar -->"
+STYLE = MARK + b"<style>.sand-window-controls,.sand-info-pane__window-controls-divider{display:none!important}</style>"
+BLOCK = 4 * 1024 * 1024
+
+def integrity(data):
+    return {"algorithm": "SHA256", "hash": hashlib.sha256(data).hexdigest(), "blockSize": BLOCK,
+            "blocks": [hashlib.sha256(data[i:i + BLOCK]).hexdigest() for i in range(0, max(len(data), 1), BLOCK)]}
+
+if not os.path.exists(ASAR):
+    sys.exit(0)
+raw = open(ASAR, "rb").read()
+hsize = struct.unpack("<I", raw[12:16])[0]
+hdr = json.loads(raw[16:16 + hsize])
+base = 8 + struct.unpack("<I", raw[4:8])[0]
+
+entries = []                                   # (node, data) for every packed file, in archive order
+def walk(node):
+    for name, v in node.get("files", {}).items():
+        if "files" in v: walk(v)
+        elif not v.get("unpacked") and "link" not in v:
+            entries.append(v)
+walk(hdr)
+entries.sort(key=lambda v: int(v["offset"]))
+index = hdr["files"]["dist"]["files"]["renderer"]["files"]["index.html"]
+html = raw[base + int(index["offset"]): base + int(index["offset"]) + index["size"]]
+if MARK in html:
+    print("grok-bot-titlebar: already patched"); sys.exit(0)
+if b"</head>" not in html:
+    sys.exit("grok-bot-titlebar: index.html has no </head>; not patching")
+new_html = html.replace(b"</head>", STYLE + b"</head>", 1)
+
+chunks, off = [], 0
+for v in entries:
+    data = raw[base + int(v["offset"]): base + int(v["offset"]) + v["size"]]
+    if v is index:
+        data = new_html; v["size"] = len(data); v["integrity"] = integrity(data)
+    v["offset"] = str(off); off += len(data); chunks.append(data)
+
+js = json.dumps(hdr, separators=(",", ":")).encode()
+pad = (-len(js)) % 4
+header_pickle = struct.pack("<II", len(js) + 4 + pad, len(js)) + js + b"\0" * pad
+size_pickle = struct.pack("<II", 4, len(header_pickle))
+version = os.popen("dpkg-query -W -f='${Version}' grok-bot 2>/dev/null").read().strip() or "unknown"
+backup = f"{ASAR}.orig-{version}"
+if not os.path.exists(backup):
+    shutil.copy2(ASAR, backup)
+tmp = ASAR + ".tmp"
+with open(tmp, "wb") as f:
+    f.write(size_pickle + header_pickle)
+    for c in chunks: f.write(c)
+os.chmod(tmp, 0o644); os.replace(tmp, ASAR)
+print(f"grok-bot-titlebar: patched ({version}); original kept as {backup}")

@@ -105,6 +105,12 @@ home-manager switch --impure --flake ~/.config/home-manager#generic   # or #al3r
 | Kernel updates never boot to a black screen: `linux-headers-amd64` is installed, so every new kernel brings its headers and DKMS builds the NVIDIA driver for it. After every apt run, `nvidia-kernel-check` (a `DPkg::Post-Invoke` hook) checks the newest kernel: if its driver is missing it builds it, or installs the missing headers in the background (`journalctl -u nvidia-kernel-headers`) so DKMS builds it. Until it's built, GRUB boots the newest kernel that has the driver (`GRUB_DEFAULT=saved` in `/etc/default/grub.d/nvidia-safe-kernel.cfg`, the hook sets the entry) and switches to the new one by itself once it's ready. If a kernel boots without the driver anyway (picked by hand, or the build failed), `nvidia-kernel-autofix.service` repairs it at boot: it waits for the network, installs that kernel's headers, builds and loads the driver and restarts the login screen, with no reboot, retrying every 30 seconds until it works. On a normal boot it exits at once `home-manager switch` warns when the headers or any of these files are missing | `files/bin/nvidia-kernel-check`, `files/apt/99nvidia-kernel-check`, `files/grub/nvidia-safe-kernel.cfg`, `files/systemd/nvidia-kernel-autofix.service`, `bootstrap.sh`, `modules/monitors.nix` |
 | RGB lighting off: both DDR5 sticks (ENE) and the ASRock B850M board's lighting controller (RGB header and the three addressable headers), set to Off by OpenRGB on every login (`rgb-off` user service), since RAM lighting resets when power is cut. Needs OpenRGB's udev rules in `/etc/udev/rules.d` (`bootstrap.sh` installs them). The Logitech G304 is left alone | `modules/rgb.nix`, `bootstrap.sh` |
 
+## The plain XFCE desktop
+
+`xfce/` is a separate, non-Nix desktop: the Grok Bot VM's XFCE look (WhiteSur-Light, Plank dock)
+with Chrome-style title bars on every window, for its own user account. Every setting is listed
+in [xfce/README.md](xfce/README.md); `sudo ./xfce/install.sh` sets it up.
+
 ## The ISO
 
 Babbage's installer works like [Omarchy's](https://github.com/omacom-io/omarchy-iso). It boots

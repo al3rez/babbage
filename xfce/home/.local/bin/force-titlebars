@@ -1,0 +1,58 @@
+#!/usr/bin/python3
+"""Give frameless app windows (Electron apps like Grok Bot) the normal xfwm4 title bar.
+
+Such apps ask the window manager for no decorations (_MOTIF_WM_HINTS decorations = 0) and draw
+their own, macOS-style controls, which leaves them with no close/minimize/maximize here. This
+watches every normal window and turns the window manager's decorations back on, so they get the
+same Chrome-style title bar as everything else. Chrome keeps its own (it draws the same buttons
+itself), and so do the panel, dock and desktop.
+"""
+from Xlib import X, display
+
+KEEP_OWN = {"google-chrome", "plank", "xfce4-panel", "xfdesktop", "wrapper-2.0", "xfce4-notifyd"}
+
+d = display.Display()
+root = d.screen().root
+MOTIF = d.intern_atom("_MOTIF_WM_HINTS")
+TYPE = d.intern_atom("_NET_WM_WINDOW_TYPE")
+NORMAL = d.intern_atom("_NET_WM_WINDOW_TYPE_NORMAL")
+CLIENTS = d.intern_atom("_NET_CLIENT_LIST")
+watched = set()
+
+
+def fix(w):
+    try:
+        cls = w.get_wm_class()
+        if not cls or cls[0] in KEEP_OWN or cls[1].lower() in KEEP_OWN:
+            return
+        t = w.get_full_property(TYPE, X.AnyPropertyType)
+        if t and NORMAL not in t.value:
+            return
+        h = w.get_full_property(MOTIF, MOTIF)
+        if h and len(h.value) >= 3 and h.value[0] & 0x2 and h.value[2] == 0:
+            v = list(h.value)
+            v[2] = 1                         # decorations: all
+            w.change_property(MOTIF, MOTIF, 32, v)
+        if w.id not in watched:              # catch the app turning them off again
+            w.change_attributes(event_mask=X.PropertyChangeMask)
+            watched.add(w.id)
+    except Exception:
+        pass
+
+
+def scan():
+    p = root.get_full_property(CLIENTS, X.AnyPropertyType)
+    for wid in (p.value if p else []):
+        fix(d.create_resource_object("window", wid))
+    d.flush()
+
+
+root.change_attributes(event_mask=X.PropertyChangeMask)
+scan()
+while True:
+    e = d.next_event()
+    if e.type == X.PropertyNotify:
+        if e.window == root and e.atom == CLIENTS:
+            scan()
+        elif e.atom == MOTIF:
+            fix(e.window); d.flush()

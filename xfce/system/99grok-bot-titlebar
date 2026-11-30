@@ -1,0 +1,2 @@
+// Re-apply the Grok Bot title bar patch after updates (/usr/local/sbin/grok-bot-titlebar)
+DPkg::Post-Invoke { "/usr/local/sbin/grok-bot-titlebar || true"; };
