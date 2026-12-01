@@ -42,7 +42,7 @@ the other windows look the same.
 | Glyphs | cut from Chrome's own title bar: same ✕ _ □, size, stroke and colour `#5f6368` |
 | Geometry | 48 px per button from the window's left edge, 60 px tall bar (Chrome's tab strip), 11 px rounded top corners |
 | Colours | bar `#E2E2E2` focused, `#F0F0F0` unfocused (the Chrome theme's frame colours); title text centred, `Inter Bold 11` |
-| Hover / pressed | the button darkens 8% / 15% |
+| Hover / pressed | a 42 px circle behind the glyph, like Chrome's (`#D3D3D3` / `#C4C4C4` on the bar), on all four buttons |
 | Shadows | off (`show_frame_shadow = false`), like Chrome |
 
 How the corners stay clean (xfwm4 4.20 source, `src/frame.c` `frameSetShape`, `src/mypixmap.c`):
