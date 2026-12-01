@@ -1,0 +1,50 @@
+/* Ghostty tabs drawn like iTerm2's classic tab bar (measured from iTerm2 2.x, scaled 1.5x):
+   grey strip between two dark rules, equal-width tabs split by full-height lines, the current
+   tab light, open to the title bar, with a rounded bottom; bold centred titles; close on hover. */
+tabbar .box,
+tabbar .box:backdrop,
+toolbarview > .top-bar tabbar .box,
+toolbarview > .top-bar tabbar .box:backdrop {
+  background: #bbbbbb;
+  color: #000000;
+  padding: 0 0 1px 0;
+  box-shadow: inset 0 1px #686767, inset 0 -1px #686767;
+  transition: none;
+}
+tabbar .box:backdrop > scrolledwindow,
+tabbar .box:backdrop > .start-action,
+tabbar .box:backdrop > .end-action,
+headerbar:backdrop > windowhandle,
+toolbarview > .top-bar:backdrop > windowhandle { filter: none; }   /* same look in unfocused windows */
+tabbar .box > scrolledwindow { margin-left: 12px; }     /* lands the first line at iTerm's 32px lead-in */
+tabbar tabbox { padding: 0; min-height: 0; }
+tabbar tabbox > tabboxchild { border-radius: 0; }
+/* the lines between tabs: always shown, full height, also next to a hovered tab */
+tabbar tabbox > separator,
+tabbar tabbox > separator.hidden { min-width: 1px; margin: 0; background: #686767; opacity: 1; transition: none; }
+tabbar tab,
+tabbar tab:hover,
+tabbar tab:active,
+tabbar tabbox.single-tab tab {
+  min-height: 30px;
+  padding: 0 6px;
+  margin: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  transition: none;
+}
+/* the current tab reaches over the gaps onto the lines beside it and stops 1px above the bottom rule */
+tabbar tab:selected,
+tabbar tab:selected:hover,
+tabbar tab:selected:active {
+  margin: 0 -3px 1px -3px;
+  background: #e2e2e2;   /* the title bar's grey, so the current tab runs into it like iTerm's */
+  border-radius: 0 0 3px 3px;
+  box-shadow: inset 1px 0 #686767, inset -1px 0 #686767, inset 0 -1px #686767;
+}
+tabbar tab:selected:backdrop { background: #f0f0f0; }   /* the unfocused title bar's grey */
+tabbar tab label { font-weight: bold; font-size: 8pt; color: #000000; }
+tabbar tab indicator, tabbar tabbox > revealer > indicator { background: none; }
+tabbar tab button.tab-close-button { opacity: 0; }
+tabbar tab:hover button.tab-close-button { opacity: 1; }

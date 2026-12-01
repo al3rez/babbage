@@ -4,3 +4,6 @@ font-size = 10
 
 # the window manager's title bar (Chrome-Light, like every other window) instead of GTK's own header bar
 window-decoration = server
+
+# tabs drawn like iTerm2's classic tab bar
+gtk-custom-css = iterm-tabs.css
