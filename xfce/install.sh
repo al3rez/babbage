@@ -20,7 +20,7 @@ apt-get install -y xfce4 xfce4-goodies xfce4-screenshooter plank tango-icon-them
 # the user's settings, themes, cursor, icons, wallpaper, dock, Chrome theme and scripts
 cp -a "$here/home/." "$home/"
 [ "$home" = /home/xfce ] || grep -rIl /home/xfce "$home/.config" "$home/.local/bin" 2>/dev/null |
-cp -a "$here/home/." "$home/"
+  xargs -r sed -i "s|/home/xfce|$home|g"
 # the same bash prompt as Babbage (files/bash/prompt.sh): dir, git branch, venv, exit code, duration, ❯
 install -D -m 644 "$here/../files/bash/prompt.sh" "$home/.config/bash/prompt.sh"
 grep -q 'config/bash/prompt.sh' "$home/.bashrc" 2>/dev/null ||
