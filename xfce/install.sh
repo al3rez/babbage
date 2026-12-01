@@ -20,7 +20,11 @@ apt-get install -y xfce4 xfce4-goodies xfce4-screenshooter plank tango-icon-them
 # the user's settings, themes, cursor, icons, wallpaper, dock, Chrome theme and scripts
 cp -a "$here/home/." "$home/"
 [ "$home" = /home/xfce ] || grep -rIl /home/xfce "$home/.config" "$home/.local/bin" 2>/dev/null |
-  xargs -r sed -i "s|/home/xfce|$home|g"
+cp -a "$here/home/." "$home/"
+# the same bash prompt as Babbage (files/bash/prompt.sh): dir, git branch, venv, exit code, duration, ❯
+install -D -m 644 "$here/../files/bash/prompt.sh" "$home/.config/bash/prompt.sh"
+grep -q 'config/bash/prompt.sh' "$home/.bashrc" 2>/dev/null ||
+  printf '\n# custom prompt\n[ -f ~/.config/bash/prompt.sh ] && . ~/.config/bash/prompt.sh\n' >> "$home/.bashrc"
 chown -R "$user:$user" "$home"
 runuser -u "$user" -- fc-cache -f "$home/.local/share/fonts" >/dev/null 2>&1 || true
 

@@ -1,3 +1,6 @@
-# Ghostty in the xfce desktop: the window manager's title bar (Chrome-Light, like every other
-# window) instead of GTK's own header bar
+# Ghostty in the xfce desktop, like al3rez's: Berkeley Mono (TX-02) at 10 (~13pt on a Mac at 144 DPI)
+font-family = TX-02
+font-size = 10
+
+# the window manager's title bar (Chrome-Light, like every other window) instead of GTK's own header bar
 window-decoration = server
