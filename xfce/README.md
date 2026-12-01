@@ -25,6 +25,7 @@ sudo ./xfce/install.sh alice --autologin
 | Panel text | white (date/time and labels) | `home/.config/gtk-3.0/gtk.css` |
 | Dock | Plank at the bottom, 48 px icons, zoom 150%: Chrome, Thunar, Terminal, 1Password | `home/.config/plank/dock1` |
 | Dock icon sizes | Chrome and Grok Bot padded to the same visible size as the others (~86% of the slot) | `home/.local/share/icons/hicolor/*/apps/{google-chrome,grok-bot}.png` |
+| Ghostty | `window-decoration = server`: the window manager's Chrome-Light title bar instead of GTK's header bar (Ghostty itself isn't installed by `install.sh`) | `home/.config/ghostty/config.ghostty` |
 | Terminal | xfce4-terminal: TX-02 11, black on white, block cursor, no scrollbar, 100×30 | `xfce4-terminal.xml`, `home/.config/xfce4/terminal/terminalrc` |
 
 ## Title bars: Chrome-Light

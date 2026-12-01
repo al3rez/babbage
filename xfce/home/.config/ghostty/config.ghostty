@@ -1,0 +1,3 @@
+# Ghostty in the xfce desktop: the window manager's title bar (Chrome-Light, like every other
+# window) instead of GTK's own header bar
+window-decoration = server
