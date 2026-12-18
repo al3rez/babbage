@@ -1,0 +1,9 @@
+#!/bin/sh
+# Babbage's tray popovers (Tailscale, 1Password, Wi-Fi, Bluetooth, Telegram, any other tray app as a
+# white glyph with a macOS-style popover), on Debian's Python/GTK instead of Babbage's Nix wrapper.
+D=$HOME/.local/share/babbage-menubar
+unset GI_TYPELIB_PATH GTK_MODULES GTK_PATH GDK_PIXBUF_MODULE_FILE GDK_PIXBUF_MODULEDIR LD_LIBRARY_PATH
+export XDG_DATA_DIRS=$HOME/.local/share/flatpak/exports/share:/usr/local/share:/usr/share
+export TAILSCALE=/usr/bin/tailscale XCLIP=/usr/bin/xclip XFCONF_QUERY=/usr/bin/xfconf-query I3=/bin/false
+export MENUBAR_ICONS=$D/icons PYTHONPATH=$D/lib
+exec /usr/bin/python3 $D/menubar-popovers "$@"

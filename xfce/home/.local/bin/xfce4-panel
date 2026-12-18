@@ -1,0 +1,5 @@
+#!/bin/sh
+# xfce4-panel with Applications-menu icons at 1.5x (24px instead of GTK's forced 16px):
+# ~/.local/share/babbage-menubar/lib/menu-icons.c
+export LD_PRELOAD=$HOME/.local/share/babbage-menubar/lib/menu-icons.so${LD_PRELOAD:+:$LD_PRELOAD}
+exec /usr/bin/xfce4-panel "$@"

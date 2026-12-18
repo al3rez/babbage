@@ -1,0 +1,9 @@
+[Unit]
+Description=Menu bar tray popovers (Babbage), on the real screen :0
+StartLimitIntervalSec=0
+[Service]
+ExecStart=%h/.local/bin/menubar-popovers
+Restart=always
+RestartSec=2
+[Install]
+WantedBy=default.target

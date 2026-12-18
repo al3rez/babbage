@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Clipboard Manager
+Exec=xfce4-clipman
+NoDisplay=true
+X-GNOME-Autostart-enabled=true
+Hidden=false
+TryExec=xfce4-clipman

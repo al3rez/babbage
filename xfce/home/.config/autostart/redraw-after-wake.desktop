@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Redraw the screen after the displays wake
+Exec=/home/xfce/.local/bin/redraw-after-wake
+NoDisplay=true
+X-GNOME-Autostart-enabled=true

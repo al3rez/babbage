@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Network
+Exec=nm-applet --indicator
+NoDisplay=true
+X-GNOME-Autostart-enabled=true

@@ -1,9 +1,13 @@
-# Ghostty in the xfce desktop, like al3rez's: Berkeley Mono (TX-02) at 10 (~13pt on a Mac at 144 DPI)
-font-family = TX-02
+# Ghostty in the xfce desktop, like al3rez's: Input Mono at 10 (~13pt on a Mac at 144 DPI)
+font-family = Input Mono
 font-size = 10
 
 # the window manager's title bar (Chrome-Light, like every other window) instead of GTK's own header bar
 window-decoration = server
+
+# always dark (dark tab bar too). "system" read light/dark from the desktop's settings service
+# once at startup; at login Ghostty can start before that service answers and then stays light.
+window-theme = dark
 
 # tabs drawn like iTerm2's classic tab bar
 gtk-custom-css = iterm-tabs.css

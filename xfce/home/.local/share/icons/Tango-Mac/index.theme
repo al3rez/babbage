@@ -1,0 +1,12 @@
+[Icon Theme]
+Name=Tango-Mac
+Comment=Tango with Babbage's macOS-proportioned menu bar icons (files/icons/WhiteSur-Mac)
+Inherits=Tango,hicolor
+Directories=scalable
+
+[scalable]
+Size=16
+MinSize=8
+MaxSize=512
+Type=Scalable
+Context=Status

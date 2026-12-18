@@ -196,7 +196,7 @@ def main():
             "user": "id",
             "disk": "lsblk -o NAME,FSTYPE,MOUNTPOINTS /dev/vda | tr '\\n' ' '",
             "babbage repo": "git -C ~/.config/home-manager log -1 --format=%s",
-            "first-login setup": "ls ~/.config/autostart/",
+            "first-login setup": "ls ~/.config/autostart/ | xargs",
             "efi boot": "efibootmgr | grep -i babbage",
         }
         results = {name: vm.run(command) for name, command in checks.items()}
@@ -207,28 +207,32 @@ def main():
         step(f"Login screen: {greeter}")
 
         if full:
-            step("Logging in at the login screen; the setup terminal runs bootstrap.sh (10-30 min)")
+            step("Logging in at the login screen; the first login finishes the desktop (xfce-firstlogin)")
             vm.type(f"{USER}\n{PASSWORD}\n")  # Debian's greeter asks for the username first
-            time.sleep(40)
-            vm.screenshot("setup-terminal")
-            vm.type(PASSWORD + "\n")  # sudo, in the setup terminal
-            # babbage-setup prints this line when bootstrap.sh succeeds; read its log over serial
-            for _ in range(240):
-                time.sleep(15)
-                tail = vm.run(f"tail -n 3 /home/{USER}/.local/state/babbage-setup.log 2>/dev/null; "
-                              f"test -e /home/{USER}/.config/autostart/babbage-setup.desktop && echo PENDING || echo FINISHED", 60)
+            for _ in range(40):
+                time.sleep(6)
+                tail = vm.run(f"tail -n 1 /home/{USER}/.local/state/xfce-firstlogin.log 2>/dev/null; "
+                              f"test -e /home/{USER}/.config/autostart/xfce-firstlogin.desktop && echo PENDING || echo FINISHED", 60)
                 if "FINISHED" in tail:
                     break
             else:
-                vm.screenshot("setup-timeout")
-                raise SystemExit("bootstrap.sh didn't finish within an hour")
-            vm.screenshot("setup-done")
-            step("bootstrap.sh finished; logging out and back in")
-            vm.type("\n")  # "Press Enter to log out"
-            time.sleep(15)
-            vm.type(f"{USER}\n{PASSWORD}\n")
-            time.sleep(60)
-            step(f"Babbage desktop: {vm.screenshot('desktop')}")
+                vm.screenshot("firstlogin-timeout")
+                raise SystemExit("xfce-firstlogin didn't finish within 4 minutes")
+            time.sleep(20)
+            session = {
+                "window manager theme": "xfconf-query -c xfwm4 -p /general/theme",
+                "icon theme": "xfconf-query -c xsettings -p /Net/IconThemeName",
+                "panel plugins": "xfconf-query -c xfce4-panel -p /panels/panel-1/plugin-ids | tail -n +3 | xargs",
+                "dock items": "dconf read /net/launchpad/plank/docks/dock1/dock-items",
+                "processes": "pgrep -lx 'plank|xfce4-panel|xfwm4|xfce4-clipman' | awk '{print $2}' | sort | xargs",
+                "user services": "systemctl --user is-active menubar-popovers.service color-scheme-by-time.timer | xargs",
+                "apps": "for b in google-chrome ghostty slack grok-bot 1password nordvpn-gui chatgpt tailscale; do command -v $b >/dev/null || printf 'missing:%s ' $b; done; flatpak info org.telegram.desktop >/dev/null || printf 'missing:telegram '; echo checked",
+            }
+            # the serial login is the same user; reach the desktop session's bus
+            vm.run("export DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus")
+            for name, command in session.items():
+                print(f"  {name:22} {vm.run(command, 60)}")
+            step(f"XFCE desktop: {vm.screenshot('desktop')}")
         vm.stop()
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

@@ -1,18 +1,18 @@
-.xfce4-panel,
-window.xfce4-panel,
-#XfcePanelWindow {
-  color: #ffffff;
-}
+/* Top bar, from Babbage (files/gtk-3.0/gtk.css): clear bar, white glyphs and text, flat buttons */
+#XfcePanelWindow { box-shadow: none; border: none; }
+.xfce4-panel, .xfce4-panel label, .xfce4-panel button,
+window.xfce4-panel, window.xfce4-panel label, window.xfce4-panel button,
+#XfcePanelWindow, #XfcePanelWindow label, #XfcePanelWindow button, #clock-button label {
+  color: #ffffff; font-family: "Inter"; font-weight: 400; text-shadow: none; -gtk-icon-shadow: none; }
+.xfce4-panel button, .xfce4-panel button:hover, .xfce4-panel button:checked, .xfce4-panel button:active {
+  padding: 0 7px; border: none; box-shadow: none; background: none; background-image: none; outline: none; }
+/* ends: the Cursor cube on the left, the clock on the right, 8px in from the screen edges */
+#applicationsmenu-2 button { padding-left: 8px; }
+#clock-4 button, #clock-4 { padding-right: 8px; }
 
-.xfce4-panel button,
-.xfce4-panel label,
-window.xfce4-panel button,
-window.xfce4-panel label,
-#XfcePanelWindow button,
-#XfcePanelWindow label {
-  color: #ffffff;
-}
-
-#clock-button label {
-  color: #ffffff;
-}
+/* the tray's "show hidden icons" arrow: shrink it to nothing (GTK3 CSS can't remove a widget) */
+#systray-6 button:not(#sn-button) { min-width: 0; min-height: 0; padding: 0; margin: 0; border: none;
+  color: transparent; -gtk-icon-source: none; -gtk-icon-transform: scale(0); opacity: 0; }
+#pulseaudio-21 button { padding-left: 0; }
+/* no microphone indicator in the bar */
+#pulseaudio-21 .recording-indicator { opacity: 0; margin-left: -30px; }

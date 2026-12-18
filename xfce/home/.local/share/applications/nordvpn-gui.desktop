@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=NordVPN
+Comment=Protect your connection with NordVPN
+Exec=/home/xfce/.local/bin/nordvpn-gui-launch
+Icon=nordvpn-gui
+Terminal=false
+Categories=Network;Security;
+MimeType=x-scheme-handler/nordvpn-gui;

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Slack
+Comment=Slack Desktop
+Exec=/usr/bin/slack -s %U
+Icon=slack
+StartupWMClass=slack
+Terminal=false
+Categories=Network;InstantMessaging;
+MimeType=x-scheme-handler/slack;

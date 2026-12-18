@@ -1,0 +1,5 @@
+[Unit]
+Description=Light by day (07:00), dark by night (19:00)
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/color-scheme-by-time

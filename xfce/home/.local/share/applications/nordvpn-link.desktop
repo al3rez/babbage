@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=NordVPN link handler
+Exec=/home/xfce/.local/bin/nordvpn-link %u
+Icon=nordvpn-gui
+MimeType=x-scheme-handler/nordvpn;
+NoDisplay=true
+Terminal=false

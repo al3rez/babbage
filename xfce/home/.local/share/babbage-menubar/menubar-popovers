@@ -1,0 +1,1057 @@
+"""macOS-style popovers for the menu bar's tray icons.
+
+xfce4-panel's tray (plugins/systray, 4.20) turns a tray icon's dbusmenu into a stock GTK menu
+(sn-item.c: dbusmenu_gtkmenu_new) and pops that up on click; only an icon with no menu gets
+Activate(x, y) instead (sn-button.c). So this daemon puts its own icons in the tray, with no
+menu, and opens one popover style for all of them:
+
+  * Tailscale: its own icon (files/icons/tailscale, faint when disconnected) and content:
+    on/off switch, this device, every device with its IP (click copies), offline devices,
+    exit node, admin console. (`tailscale systray` draws a fixed bitmap that can't match.)
+  * 1Password: a white glyph of its mark, and Open / Quick Access / Lock. Its own tray icon is a
+    fixed full-colour bitmap, hidden in the tray (modules/panel.nix hidden-items).
+  * Every other app's tray icon (PROXIED by name: Telegram, Bluetooth, Wi-Fi, Hex; any other app,
+    e.g. Sunshine): a stand-in icon, our glyph or the app's own icon as a flat white silhouette
+    at the same optical size as the others (files/lib/glyph_size.py, the target bar-icons
+    writes); the original is hidden in the tray (modules/panel.nix hidden-items, plus the Ids
+    added here for apps not listed there).
+    The popover shows the app's real menu, read over dbusmenu: checkmarks on the right,
+    submenus expand in place, disabled items greyed; choosing an item sends the click back.
+
+Pinned apps also get a notification dot, like the macOS Dock: dunst calls Notified(appname)
+over D-Bus (io.github.al3rez.Menubar, hooked up in modules/notifications.nix); if the app is
+pinned on the bar and not focused, a small white dot appears under its icon on every bar,
+until one of its windows gets focus (i3 window events). Icon positions come from AT-SPI (the
+panel's plugin slots, in plugin-ids order) and launcher-N/*.desktop says which app each is.
+
+The popover is a solid window; picom rounds it, makes it slightly translucent and frosts it
+(files/picom/picom.conf, class Menubar-popover). Escape or a click outside closes it.
+Runs under modules/panel.nix's wrapper (Nix GTK + typelibs), started from XDG autostart.
+"""
+import configparser
+import glob
+import json
+import os
+import socket
+import struct
+import subprocess
+import shutil
+import sys
+
+import gi
+
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+gi.require_version("GdkPixbuf", "2.0")
+gi.require_version("Atspi", "2.0")
+from gi.repository import Atspi, Gdk, GdkPixbuf, Gio, GLib, Gtk  # noqa: E402
+
+import glyph_size  # noqa: E402  (files/lib, on the wrapper's PYTHONPATH)
+
+TAILSCALE = os.environ.get("TAILSCALE", "tailscale")
+ICONS = os.environ["MENUBAR_ICONS"]
+# glyphs resized by files/bin/bar-icons (same names as in ICONS); shown from RUNTIME under a
+# new name each time one changes, so the tray loads the new file instead of its cached image
+RESIZED = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "bar-icons", "tray")
+RUNTIME = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "menubar-icons")
+XCLIP = os.environ.get("XCLIP", "xclip")
+I3 = os.environ.get("I3", "i3")
+XFCONF = os.environ.get("XFCONF_QUERY", "xfconf-query")
+PANEL_DIR = os.path.expanduser("~/.config/xfce4/panel")
+BADGE_BUS = "io.github.al3rez.Menubar"
+BADGE_XML = """
+<node>
+  <interface name="io.github.al3rez.Menubar">
+    <method name="Notified"><arg name="app" type="s" direction="in"/></method>
+  </interface>
+</node>"""
+ADMIN = "https://login.tailscale.com/admin/machines"
+POLL = 5          # seconds between Tailscale status checks
+BAR = 36          # menu bar height (px)
+WIDTH_PT = 340    # popover width in points (macOS popovers are ~300-340pt)
+
+# tray Id -> stand-in title (tooltip fallback). Any other app's tray icon gets a stand-in too,
+# titled after the app, except these, which stay hidden with none (modules/panel.nix
+# hidden-items): full-colour Electron icons, and 1Password, which has its own item here
+PROXIED = {"nm-applet": "Wi-Fi", "TelegramDesktop": "Telegram", "blueman": "Bluetooth", "hex": "Hex"}
+UNPROXIED = {"Slack_status_icon_1", "chrome_status_icon_1", "1Password_status_icon_1"}
+# Tray Ids whose icon is a glyph of ours (Wi-Fi, Hex) or one bar-icons draws (Telegram): sized
+# there. Every other app's icon is made a flat white glyph here, at the same optical size.
+GLYPHED = {"nm-applet", "hex", "TelegramDesktop"}
+WHITE = 64       # px of the flat white glyphs made from other apps' icons, drawn in the tray's
+SLOT = 30        # SLOT px icon slot
+
+WATCHER = ("org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher", "org.kde.StatusNotifierWatcher")
+SNI = "org.kde.StatusNotifierItem"
+DBUSMENU = "com.canonical.dbusmenu"
+SNI_XML = """
+<node>
+  <interface name="org.kde.StatusNotifierItem">
+    <property name="Category" type="s" access="read"/>
+    <property name="Id" type="s" access="read"/>
+    <property name="Title" type="s" access="read"/>
+    <property name="Status" type="s" access="read"/>
+    <property name="IconName" type="s" access="read"/>
+    <property name="IconThemePath" type="s" access="read"/>
+    <property name="IconPixmap" type="a(iiay)" access="read"/>
+    <property name="ItemIsMenu" type="b" access="read"/>
+    <property name="ToolTip" type="(sa(iiay)ss)" access="read"/>
+    <method name="Activate"><arg name="x" type="i" direction="in"/><arg name="y" type="i" direction="in"/></method>
+    <method name="SecondaryActivate"><arg name="x" type="i" direction="in"/><arg name="y" type="i" direction="in"/></method>
+    <method name="ContextMenu"><arg name="x" type="i" direction="in"/><arg name="y" type="i" direction="in"/></method>
+    <method name="Scroll"><arg name="delta" type="i" direction="in"/><arg name="orientation" type="s" direction="in"/></method>
+    <signal name="NewIcon"/>
+    <signal name="NewToolTip"/>
+    <signal name="NewStatus"><arg name="status" type="s"/></signal>
+  </interface>
+</node>"""
+
+
+# ---- helpers ---------------------------------------------------------------------------------
+def ts_status():
+    try:
+        out = subprocess.run([TAILSCALE, "status", "--json"], capture_output=True, text=True, timeout=3).stdout
+        return json.loads(out)
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return None
+
+
+def ipv4(node):
+    return next((ip for ip in node.get("TailscaleIPs") or [] if "." in ip), "")
+
+
+def copy(text):
+    p = subprocess.Popen([XCLIP, "-selection", "clipboard"], stdin=subprocess.PIPE,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    p.communicate(text.encode())
+
+
+def run(*cmd, then=None):
+    """Run a command without blocking the UI; `then` runs when it exits."""
+    proc = Gio.Subprocess.new(list(cmd), Gio.SubprocessFlags.STDOUT_SILENCE | Gio.SubprocessFlags.STDERR_SILENCE)
+    if then:
+        proc.wait_async(None, lambda *_: then())
+
+
+def device_icon(os_name):
+    return "device-phone.svg" if os_name in ("iOS", "android") else "device-laptop.svg"
+
+
+def xfconf_strings(prop, values=None):
+    """Read (or, with values, write) a string array of xfce4-panel."""
+    args = [XFCONF, "-c", "xfce4-panel", "-p", prop]
+    if values is not None:
+        args += [a for v in values for a in ("-t", "string", "-s", v)]
+    try:
+        out = subprocess.run(args, capture_output=True, text=True, timeout=3).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    # "Value is an array with N items:", a blank line, then one value per line
+    return [line.strip() for line in out.splitlines()[2:] if line.strip()]
+
+
+def tray_size():
+    """The size every tray icon is matched to (files/lib/glyph_size.py), as bar-icons last wrote it."""
+    try:
+        with open(os.path.join(RESIZED, "tray-size")) as f:
+            return float(f.read())
+    except (OSError, ValueError):
+        return glyph_size.DEFAULT_TARGET
+
+
+def white_glyph(pb, target):
+    """An app's tray icon as a flat white glyph, like the other tray icons: its shape (alpha) in
+    white, at the optical size of a round glyph `target` px across, centred in the slot
+    (files/lib/glyph_size.py: the same rule bar-icons sizes our glyphs by). An icon drawn on an
+    opaque tile (its shape fills the square) keeps its bright parts instead. Returns SNI
+    IconPixmap data: [(w, h, ARGB32 in network byte order)]."""
+    if not pb.get_has_alpha():
+        pb = pb.add_alpha(False, 0, 0, 0)
+    w, h = pb.get_width(), pb.get_height()
+    if max(w, h) < WHITE:       # small bitmaps first up to size, so the shape is measured finely
+        k = WHITE / max(w, h)
+        w, h = max(1, round(w * k)), max(1, round(h * k))
+        pb = pb.scale_simple(w, h, GdkPixbuf.InterpType.HYPER)
+    rs, px = pb.get_rowstride(), pb.get_pixels()
+    pixels = [px[y * rs + x * 4: y * rs + x * 4 + 4] for y in range(h) for x in range(w)]
+    tile = sum(p[3] > 200 for p in pixels) / len(pixels) > 0.8
+    shape = [a * (r * 299 + g * 587 + b * 114) // 255000 if tile else a for r, g, b, a in pixels]
+    m = glyph_size.measure(bytes(shape), w, h)
+    if not m:
+        return []
+    x0, y0, x1, y1 = m["bbox"]
+    white = bytearray()
+    for y in range(y0, y1):
+        for x in range(x0, x1):
+            white += bytes((255, 255, 255, shape[y * w + x]))
+    glyph = GdkPixbuf.Pixbuf.new_from_bytes(GLib.Bytes.new(bytes(white)), GdkPixbuf.Colorspace.RGB,
+                                            True, 8, x1 - x0, y1 - y0, (x1 - x0) * 4)
+    k = glyph_size.auto_scale(m, target, SLOT, WHITE / SLOT)
+    gw, gh = max(1, round((x1 - x0) * k)), max(1, round((y1 - y0) * k))
+    glyph = glyph.scale_simple(gw, gh, GdkPixbuf.InterpType.HYPER)
+    canvas = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, True, 8, WHITE, WHITE)
+    canvas.fill(0x00000000)
+    glyph.copy_area(0, 0, gw, gh, canvas, (WHITE - gw) // 2, (WHITE - gh) // 2)
+    rs, px = canvas.get_rowstride(), canvas.get_pixels()
+    out = bytearray()
+    for y in range(WHITE):
+        for x in range(WHITE):
+            out += bytes((px[y * rs + x * 4 + 3], 255, 255, 255))
+    return [(WHITE, WHITE, bytes(out))]
+
+
+def pixbuf_from_sni(pixmaps):
+    """The largest of an SNI IconPixmap's bitmaps (ARGB32, network byte order) as a pixbuf."""
+    if not pixmaps:
+        return None
+    w, h, data = max(pixmaps, key=lambda p: p[0] * p[1])
+    data = bytes(data)
+    rgba = bytearray(len(data))
+    rgba[0::4], rgba[1::4], rgba[2::4], rgba[3::4] = data[1::4], data[2::4], data[3::4], data[0::4]
+    return GdkPixbuf.Pixbuf.new_from_bytes(GLib.Bytes.new(bytes(rgba)), GdkPixbuf.Colorspace.RGB,
+                                           True, 8, w, h, w * 4)
+
+
+def file_image(name, size):
+    """One of files/icons/tailscale at `size` px, drawn at that size (crisp at 1.5x)."""
+    pb = GdkPixbuf.Pixbuf.new_from_file_at_size(os.path.join(ICONS, name), size, size)
+    return Gtk.Image.new_from_pixbuf(pb)
+
+
+def glyph(name, fallback=None):
+    """(IconName, IconThemePath) for a tray icon: bar-icons' resized copy if there is one, else
+    `fallback` (default: the glyph of files/icons/tailscale). The copy keeps a -symbolic name
+    symbolic, so the tray still draws it in the bar's colour."""
+    src = os.path.join(RESIZED, f"{name}.svg")
+    try:
+        stamp = os.stat(src).st_mtime_ns
+    except OSError:
+        return fallback or (name, ICONS)
+    base, symbolic = (name[:-len("-symbolic")], "-symbolic") if name.endswith("-symbolic") else (name, "")
+    shown = f"{base}-{stamp}{symbolic}"
+    dst = os.path.join(RUNTIME, f"{shown}.svg")
+    if not os.path.exists(dst):
+        os.makedirs(RUNTIME, exist_ok=True)
+        for old in glob.glob(os.path.join(RUNTIME, f"{base}-[0-9]*{symbolic}.svg")):
+            os.remove(old)
+        shutil.copyfile(src, dst)
+    return shown, RUNTIME
+
+
+def css(scale):
+    px = lambda v: f"{round(v * scale)}px"
+    return f"""
+    window.menubar-popover {{ background-color: #f6f6f8; }}
+    window.menubar-badge {{ background-color: #ffffff; }}
+    .card {{ background-color: #f6f6f8; border-radius: {px(12)};
+             border: 1px solid rgba(0, 0, 0, 0.10); padding: {px(8)}; }}
+    .card, .card label {{ color: rgba(0, 0, 0, 0.85); font-family: "Inter"; }}
+    .title {{ font-weight: 600; }}
+    .dim, .card label.dim {{ color: rgba(0, 0, 0, 0.45); }}
+    .section {{ color: rgba(0, 0, 0, 0.50); font-weight: 600; margin: {px(10)} {px(8)} {px(4)} {px(8)}; }}
+    .row {{ padding: {px(7)} {px(8)}; border-radius: {px(7)}; }}
+    .row:hover {{ background-color: rgba(0, 0, 0, 0.055); }}
+    .muted label {{ color: rgba(0, 0, 0, 0.40); }}
+    .nested {{ margin-left: {px(14)}; }}
+    .rule {{ background-color: rgba(0, 0, 0, 0.08); min-height: 1px; margin: {px(6)} {px(8)}; }}
+    .header {{ padding: {px(6)} {px(8)} {px(2)} {px(8)}; }}
+    .card label.check {{ color: #0a84ff; font-weight: 600; }}
+    switch {{ min-width: {px(36)}; min-height: {px(20)}; border-radius: {px(11)}; border: none;
+              background-color: rgba(0, 0, 0, 0.12); background-image: none; box-shadow: none; }}
+    switch:checked {{ background-color: #0a84ff; }}
+    switch slider {{ min-width: {px(18)}; min-height: {px(18)}; border-radius: {px(10)}; margin: {px(1)};
+                     background-color: #ffffff; background-image: none; border: none;
+                     box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25); }}
+    switch image {{ color: transparent; }}
+    """
+
+
+# ---- the popover ----------------------------------------------------------------------------
+class Popover(Gtk.Window):
+    """One window for every tray icon; `owner.fill(popover, card)` provides the content."""
+
+    def __init__(self, app):
+        super().__init__(type=Gtk.WindowType.POPUP)
+        self.set_type_hint(Gdk.WindowTypeHint.UTILITY)        # not "normal": picom would dim it
+        self.set_wmclass("menubar-popover", "Menubar-popover")  # picom's rule matches this
+        self.get_style_context().add_class("menubar-popover")
+        self.app = app
+        self.owner = None
+        self.card = None
+        self.connect("button-press-event", self.on_button)
+        self.connect("key-press-event", lambda _w, e: e.keyval == Gdk.KEY_Escape and self.close())
+        self.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.KEY_PRESS_MASK)
+
+    def on_button(self, _w, e):
+        alloc = self.get_allocation()
+        if not (0 <= e.x <= alloc.width and 0 <= e.y <= alloc.height):
+            self.close()
+        return False
+
+    def toggle(self, owner):
+        if self.get_visible() and self.owner is owner:
+            self.close()
+            return
+        if self.get_visible():
+            self.close()
+        self.owner = owner
+        _s, px, py = Gdk.Display.get_default().get_default_seat().get_pointer().get_position()
+        mon = Gdk.Display.get_default().get_monitor_at_point(px, py).get_geometry()
+        self.rebuild()
+        self.show_all()
+        w, _h = self.get_size()
+        self.move(min(max(px - w // 2, mon.x + 12), mon.x + mon.width - w - 12), mon.y + BAR + 6)
+        self.present()
+        GLib.idle_add(self.grab)
+
+    def grab(self):
+        if self.get_visible():
+            Gdk.Display.get_default().get_default_seat().grab(
+                self.get_window(), Gdk.SeatCapabilities.ALL, True, None, None, None)
+        return False
+
+    def close(self):
+        Gdk.Display.get_default().get_default_seat().ungrab()
+        self.hide()
+        return True
+
+    def rebuild(self):
+        if self.card:
+            self.remove(self.card)
+        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        card.get_style_context().add_class("card")
+        card.set_size_request(round(WIDTH_PT * self.app.scale), -1)
+        self.card = card
+        self.add(card)
+        self.owner.fill(self, card)
+        card.show_all()
+        self.resize(1, 1)   # shrink-wrap to the content
+
+    # building blocks shared by every popover
+    def label(self, text, *classes, xalign=0.0, expand=False):
+        lab = Gtk.Label(label=text, xalign=xalign)
+        lab.set_hexpand(expand)
+        if expand:
+            lab.set_ellipsize(3)   # PANGO_ELLIPSIZE_END
+        for c in classes:
+            lab.get_style_context().add_class(c)
+        return lab
+
+    def header(self, card, image, title, widget=None):
+        head = Gtk.Box(spacing=round(10 * self.app.scale))
+        head.get_style_context().add_class("header")
+        if image:
+            head.pack_start(image, False, False, 0)
+        head.pack_start(self.label(title, "title", expand=True), True, True, 0)
+        if widget:
+            head.pack_end(widget, False, False, 0)
+        card.pack_start(head, False, False, 0)
+
+    def section(self, card, title):
+        card.pack_start(self.label(title, "section"), False, False, 0)
+
+    def rule(self, card):
+        sep = Gtk.Box()
+        sep.get_style_context().add_class("rule")
+        card.pack_start(sep, False, False, 0)
+
+    def row(self, box, icon, name, detail, on_click, *classes, detail_class="dim"):
+        ev = Gtk.EventBox()
+        ev.set_visible_window(False)
+        inner = Gtk.Box(spacing=round(10 * self.app.scale))
+        for c in ("row",) + classes:
+            inner.get_style_context().add_class(c)
+        if icon:
+            inner.pack_start(icon, False, False, 0)
+        inner.pack_start(self.label(name, expand=True), True, True, 0)
+        detail_label = self.label(detail, detail_class, xalign=1.0)
+        inner.pack_end(detail_label, False, False, 0)
+        ev.add(inner)
+        if on_click:
+            ev.connect("button-release-event", lambda *_: on_click(detail_label) or True)
+            ev.connect("enter-notify-event", lambda *_: inner.set_state_flags(Gtk.StateFlags.PRELIGHT, False))
+            ev.connect("leave-notify-event", lambda *_: inner.unset_state_flags(Gtk.StateFlags.PRELIGHT))
+        box.pack_start(ev, False, False, 0)
+        return detail_label
+
+
+# ---- tray items -----------------------------------------------------------------------------
+class TrayItem:
+    """A StatusNotifierItem exported at `path` on the app's bus connection."""
+
+    def __init__(self, app, path):
+        self.app, self.path = app, path
+        self.reg = app.bus.register_object(path, app.sni_info, self.on_call, self.on_get, None)
+
+    def register(self):
+        self.app.bus.call(*WATCHER, "RegisterStatusNotifierItem", GLib.Variant("(s)", (self.path,)),
+                          None, Gio.DBusCallFlags.NONE, -1, None, None)
+
+    def emit(self, signal, params=None):
+        self.app.bus.emit_signal(None, self.path, SNI, signal, params)
+
+    def on_call(self, _c, _s, _p, _i, method, _params, invocation):
+        if method in ("Activate", "SecondaryActivate", "ContextMenu"):
+            self.app.popover.toggle(self)
+        invocation.return_value(None)
+
+    def on_get(self, _c, _s, _p, _i, prop):
+        return self.props().get(prop)
+
+
+class TailscaleItem(TrayItem):
+    def __init__(self, app):
+        self.state = ts_status()
+        self.show_offline = False
+        super().__init__(app, "/menubar/tailscale")
+        self.icon = self.icon_name()
+        GLib.timeout_add_seconds(POLL, self.poll)
+
+    def icon_name(self):
+        return "tailscale-connected" if (self.state or {}).get("BackendState") == "Running" else "tailscale-disconnected"
+
+    def tooltip(self):
+        s = self.state or {}
+        if s.get("BackendState") == "Running":
+            me = s.get("Self") or {}
+            return f"Tailscale: Connected — {me.get('HostName', '')} {ipv4(me)}"
+        return "Tailscale: " + {"Stopped": "Disconnected", "NeedsLogin": "Logged out"}.get(
+            s.get("BackendState"), "Not running")
+
+    def props(self):
+        return {
+            "Category": GLib.Variant("s", "ApplicationStatus"), "Id": GLib.Variant("s", "tailscale"),
+            "Title": GLib.Variant("s", "Tailscale"), "Status": GLib.Variant("s", "Active"),
+            "IconName": GLib.Variant("s", glyph(self.icon)[0]), "IconThemePath": GLib.Variant("s", glyph(self.icon)[1]),
+            "IconPixmap": GLib.Variant("a(iiay)", []), "ItemIsMenu": GLib.Variant("b", False),
+            "ToolTip": GLib.Variant("(sa(iiay)ss)", ("", [], "Tailscale", self.tooltip())),
+        }
+
+    def refresh_now(self):
+        self.poll()
+        return False
+
+    def poll(self):
+        self.state = ts_status()
+        icon = self.icon_name()
+        if icon != self.icon:
+            self.icon = icon
+            self.emit("NewIcon")
+        self.emit("NewToolTip")
+        pop = self.app.popover
+        if pop.get_visible() and pop.owner is self:
+            pop.rebuild()
+        return True
+
+    def copier(self, ip):
+        def click(detail_label):
+            copy(ip)
+            detail_label.set_text("Copied")
+            GLib.timeout_add(1200, lambda: detail_label.set_text(ip) and False)
+        return click
+
+    def fill(self, pop, card):
+        sc = self.app.scale
+        s = self.state
+        state = (s or {}).get("BackendState")
+        running = state == "Running"
+        me = (s or {}).get("Self") or {}
+        size = round(18 * sc)
+
+        sw = Gtk.Switch(active=running, valign=Gtk.Align.CENTER)
+        sw.set_sensitive(bool(s) and state in ("Running", "Stopped"))
+        sw.connect("notify::active", lambda w, _p: run(TAILSCALE, "up" if w.get_active() else "down",
+                                                       then=self.refresh_now))
+        pop.header(card, file_image("tailscale-logo.svg", size), "Tailscale", sw)
+        if running:
+            pop.row(card, None, me.get("HostName", ""), ipv4(me), self.copier(ipv4(me)))
+        else:
+            text = {"Stopped": "Disconnected", "NeedsLogin": "Logged out — run tailscale up",
+                    None: "tailscaled is not running"}.get(state, state)
+            pop.row(card, None, text, "", None, "muted")
+        if running:
+            peers = sorted((s.get("Peer") or {}).values(), key=lambda p: (p.get("HostName") or "").lower())
+            online = [p for p in peers if p.get("Online")]
+            offline = [p for p in peers if not p.get("Online")]
+            pop.rule(card)
+            pop.section(card, "Network Devices")
+            for p in online:
+                pop.row(card, file_image(device_icon(p.get("OS")), size), p.get("HostName", ""), ipv4(p),
+                        self.copier(ipv4(p)))
+            if offline:
+                pop.row(card, None, f"Offline ({len(offline)})", "▾" if self.show_offline else "▸",
+                        lambda _l: self.toggle_offline(), "muted")
+                if self.show_offline:
+                    for p in offline:
+                        pop.row(card, file_image(device_icon(p.get("OS")), size), p.get("HostName", ""),
+                                ipv4(p), self.copier(ipv4(p)), "muted")
+            exits = [p for p in peers if p.get("ExitNodeOption")]
+            if exits:
+                pop.rule(card)
+                pop.section(card, "Exit Node")
+                current = next((p for p in exits if p.get("ExitNode")), None)
+                pop.row(card, None, "None", "✓" if not current else "",
+                        lambda _l: run(TAILSCALE, "set", "--exit-node=", then=self.refresh_now),
+                        detail_class="check")
+                for p in exits:
+                    ip = ipv4(p)
+                    pop.row(card, file_image(device_icon(p.get("OS")), size), p.get("HostName", ""),
+                            "✓" if p is current else "",
+                            lambda _l, ip=ip: run(TAILSCALE, "set", f"--exit-node={ip}", then=self.refresh_now),
+                            *(() if p.get("Online") else ("muted",)), detail_class="check")
+        pop.rule(card)
+        pop.row(card, None, "Admin Console", "↗", lambda _l: (subprocess.Popen(
+            ["xdg-open", ADMIN], start_new_session=True), pop.close()))
+
+    def toggle_offline(self):
+        self.show_offline = not self.show_offline
+        self.app.popover.rebuild()
+
+
+class OnePasswordItem(TrayItem):
+    APP = "/opt/1Password/1password"
+
+    def __init__(self, app):
+        super().__init__(app, "/menubar/1password")
+
+    def props(self):
+        return {
+            "Category": GLib.Variant("s", "ApplicationStatus"), "Id": GLib.Variant("s", "menubar-1password"),
+            "Title": GLib.Variant("s", "1Password"), "Status": GLib.Variant("s", "Active"),
+            "IconName": GLib.Variant("s", glyph("menubar-1password")[0]),
+            "IconThemePath": GLib.Variant("s", glyph("menubar-1password")[1]),
+            "IconPixmap": GLib.Variant("a(iiay)", []), "ItemIsMenu": GLib.Variant("b", False),
+            "ToolTip": GLib.Variant("(sa(iiay)ss)", ("", [], "1Password", "")),
+        }
+
+    def open(self, *args):
+        subprocess.Popen([self.APP, *args], start_new_session=True,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.app.popover.close()
+
+    def fill(self, pop, card):
+        logo = Gtk.Image.new_from_icon_name("1password", Gtk.IconSize.DIALOG)
+        logo.set_pixel_size(round(18 * self.app.scale))
+        pop.header(card, logo, "1Password")
+        pop.row(card, None, "Open 1Password", "", lambda _l: self.open())
+        pop.row(card, None, "Quick Access", "Ctrl+Shift+Space", lambda _l: self.open("--quick-access"))
+        pop.rule(card)
+        pop.row(card, None, "Lock", "", lambda _l: self.open("--lock"))
+
+
+class ClipboardItem(TrayItem):
+    """Clipman's clipboard glyph (the icon theme's clipman.svg, files/icons/WhiteSur-Mac), drawn
+    here so bar-icons can resize it like the others; a click opens Clipman's own menu. Clipman's
+    own tray icon never docks (modules/clipman.nix)."""
+
+    def __init__(self, app):
+        super().__init__(app, "/menubar/clipboard")
+
+    def props(self):
+        icon, path = glyph("clipman", ("clipman", ""))
+        return {
+            "Category": GLib.Variant("s", "ApplicationStatus"), "Id": GLib.Variant("s", "menubar-clipboard"),
+            "Title": GLib.Variant("s", "Clipboard"), "Status": GLib.Variant("s", "Active"),
+            "IconName": GLib.Variant("s", icon), "IconThemePath": GLib.Variant("s", path),
+            "IconPixmap": GLib.Variant("a(iiay)", []), "ItemIsMenu": GLib.Variant("b", False),
+            "ToolTip": GLib.Variant("(sa(iiay)ss)", ("", [], "Clipboard", "")),
+        }
+
+    def on_call(self, _c, _s, _p, _i, method, _params, invocation):
+        if method in ("Activate", "SecondaryActivate", "ContextMenu"):
+            subprocess.Popen(["xfce4-popup-clipman"], start_new_session=True,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        invocation.return_value(None)
+
+
+class ProxyItem(TrayItem):
+    """Stands in for an app's tray icon: our glyph, or the app's icon as a flat white glyph, and
+    our popover with the app's menu."""
+
+    def __init__(self, app, service, original_id):
+        self.generic = original_id not in PROXIED   # titled and Id'd after the app itself
+        self.whiten = original_id not in GLYPHED    # its icon made flat white here
+        self.title = PROXIED.get(original_id, original_id)
+        self.slug = "".join(c if c.isalnum() else "_" for c in original_id)
+        self.white_key = self.white = None
+        self.orig = {}
+        self.open_subs = set()
+        self.service = self.sub = None
+        super().__init__(app, f"/menubar/{self.slug}")
+        self.retarget(service)
+
+    def retarget(self, service):
+        """Follow the app to its current connection (it re-registers e.g. when the panel restarts)."""
+        if self.sub is not None:
+            self.app.bus.signal_unsubscribe(self.sub)
+        self.service = service
+        self.bus_name, _, path = service.partition("/")
+        self.orig_path = "/" + path if path else "/StatusNotifierItem"
+        self.sub = self.app.bus.signal_subscribe(self.bus_name, SNI, None, self.orig_path, None,
+                                                 Gio.DBusSignalFlags.NONE, self.on_orig_signal)
+        self.reload()
+        self.emit("NewIcon")
+        self.emit("NewStatus", GLib.Variant("(s)", (self.orig.get("Status", "Active"),)))
+
+    def gone(self):
+        """The app quit: hide the stand-in (the tray hides Passive items) until it's back."""
+        self.orig = {}
+        self.emit("NewStatus", GLib.Variant("(s)", ("Passive",)))
+
+    def reload(self):
+        try:
+            res = self.app.bus.call_sync(self.bus_name, self.orig_path, "org.freedesktop.DBus.Properties",
+                                         "GetAll", GLib.Variant("(s)", (SNI,)), None,
+                                         Gio.DBusCallFlags.NONE, 2000, None)
+            self.orig = res.unpack()[0]
+            if self.generic and self.orig.get("Title"):
+                self.title = self.orig["Title"]
+        except GLib.Error:
+            pass
+
+    def on_orig_signal(self, _c, _s, _p, _i, signal, params):
+        self.reload()
+        self.emit(signal, params if signal == "NewStatus" else None)
+
+    def white_icon(self, o):
+        """(IconName, IconThemePath, IconPixmap) for an app with no glyph of ours: its icon (the
+        symbolic one if the theme has it) made a flat white glyph at the tray's matched size."""
+        name, path = o.get("IconName", ""), o.get("IconThemePath", "")
+        theme = Gtk.IconTheme.get_default()
+        if name and not name.endswith("-symbolic") and theme.has_icon(name + "-symbolic"):
+            name += "-symbolic"
+        pixmaps = o.get("IconPixmap", [])
+        target = tray_size()
+        key = (name, path, target, hash(b"".join(bytes(p[2]) for p in pixmaps)))
+        if key != self.white_key:
+            pb = None
+            files = [os.path.join(path, f"{name}.{ext}") for ext in ("svg", "png", "xpm")] if name and path else []
+            try:
+                if any(os.path.exists(f) for f in files):
+                    f = next(f for f in files if os.path.exists(f))
+                    pb = GdkPixbuf.Pixbuf.new_from_file_at_size(f, WHITE, WHITE)
+                elif name and theme.has_icon(name):
+                    pb = theme.load_icon(name, WHITE, Gtk.IconLookupFlags.FORCE_SIZE)
+                else:
+                    pb = pixbuf_from_sni(pixmaps)
+            except GLib.Error:
+                pb = pixbuf_from_sni(pixmaps)
+            self.white_key, self.white = key, white_glyph(pb, target) if pb else []
+        return "", "", self.white
+
+    def props(self):
+        o = self.orig
+        tip = o.get("ToolTip") or ("", [], "", "")
+        icon, theme_path = o.get("IconName", ""), o.get("IconThemePath", "")
+        pixmap = [] if self.title == "Hex" else o.get("IconPixmap", [])
+        if self.whiten:
+            icon, theme_path, pixmap = self.white_icon(o)
+        elif icon.startswith("nm-signal-"):
+            # Wi-Fi strength: our own glyph (files/icons/tailscale/menubar-wifi-N). The theme's
+            # is filled shapes on a 16px grid whose seams turn jagged at bar size.
+            pct = int("".join(ch for ch in icon[len("nm-signal-"):] if ch.isdigit()) or 0)
+            icon, theme_path = glyph(f"menubar-wifi-{0 if pct == 0 else 1 if pct <= 25 else 2 if pct <= 50 else 3}")
+        elif self.title == "Hex":
+            # Hex sends only a fixed 32px colour bitmap (no icon name): our white glyph instead
+            icon, theme_path = glyph("menubar-hex")
+        elif icon and not icon.endswith("-symbolic") and Gtk.IconTheme.get_default().has_icon(icon + "-symbolic"):
+            icon += "-symbolic"   # symbolic variants render like the other tray glyphs
+        if icon and not icon.startswith("menubar-") and not self.whiten:
+            icon, theme_path = glyph(icon, (icon, theme_path))   # a theme icon bar-icons resized
+        return {
+            "Category": GLib.Variant("s", o.get("Category", "ApplicationStatus")),
+            "Id": GLib.Variant("s", f"menubar-{self.slug.lower() if self.generic else self.title.lower()}"),
+            "Title": GLib.Variant("s", self.title),
+            "Status": GLib.Variant("s", o.get("Status", "Passive") if o else "Passive"),
+            "IconName": GLib.Variant("s", icon),
+            "IconThemePath": GLib.Variant("s", theme_path),
+            "IconPixmap": GLib.Variant("a(iiay)", pixmap),
+            "ItemIsMenu": GLib.Variant("b", False),
+            "ToolTip": GLib.Variant("(sa(iiay)ss)", (tip[0], tip[1], tip[2] or self.title, tip[3])),
+        }
+
+    # dbusmenu
+    def menu_path(self):
+        return self.orig.get("Menu", "/MenuBar")
+
+    def layout(self):
+        try:
+            self.app.bus.call_sync(self.bus_name, self.menu_path(), DBUSMENU, "AboutToShow",
+                                   GLib.Variant("(i)", (0,)), None, Gio.DBusCallFlags.NONE, 1000, None)
+        except GLib.Error:
+            pass
+        try:
+            res = self.app.bus.call_sync(self.bus_name, self.menu_path(), DBUSMENU, "GetLayout",
+                                         GLib.Variant("(iias)", (0, -1, [])), None,
+                                         Gio.DBusCallFlags.NONE, 2000, None)
+            return res.unpack()[1]
+        except GLib.Error:
+            return None
+
+    def click(self, item_id):
+        self.app.bus.call(self.bus_name, self.menu_path(), DBUSMENU, "Event",
+                          GLib.Variant("(isvu)", (item_id, "clicked", GLib.Variant("i", 0),
+                                                  Gtk.get_current_event_time())),
+                          None, Gio.DBusCallFlags.NONE, -1, None, None)
+
+    def fill(self, pop, card):
+        # no header: the app's own menu is the content (only Tailscale's popover has one)
+        layout = self.layout()
+        if not layout:
+            pop.row(card, None, "Menu unavailable", "", None, "muted")
+            return
+        self.fill_items(pop, card, layout[2], nested=False)
+
+    def fill_items(self, pop, card, children, nested):
+        last_was_rule = True
+        for child in children:
+            item_id, props, kids = child
+            if not props.get("visible", True):
+                continue
+            if props.get("type") == "separator":
+                if not last_was_rule:
+                    pop.rule(card)
+                    last_was_rule = True
+                continue
+            text = (props.get("label") or "").replace("__", "\0").replace("_", "").replace("\0", "_")
+            enabled = props.get("enabled", True)
+            classes = (() if enabled else ("muted",)) + (("nested",) if nested else ())
+            if props.get("children-display") == "submenu" and kids:
+                is_open = item_id in self.open_subs
+                pop.row(card, None, text, "▾" if is_open else "▸",
+                        (lambda _l, i=item_id: self.toggle_sub(i)) if enabled else None, *classes)
+                if is_open:
+                    self.fill_items(pop, card, kids, nested=True)
+            else:
+                checked = props.get("toggle-type") in ("checkmark", "radio") and props.get("toggle-state") == 1
+                pop.row(card, None, text, "✓" if checked else "",
+                        (lambda _l, i=item_id: (self.click(i), pop.close())) if enabled else None,
+                        *classes, detail_class="check")
+            last_was_rule = False
+
+    def toggle_sub(self, item_id):
+        self.open_subs ^= {item_id}
+        self.app.popover.rebuild()
+
+
+# ---- notification dots under pinned apps ----------------------------------------------------
+def norm(text):
+    return "".join(ch for ch in (text or "").lower() if ch.isalnum())
+
+
+def pinned_launchers():
+    """{plugin id: {name, exec, wmclass}} for every launcher plugin on the bar."""
+    out = {}
+    for path in glob.glob(os.path.join(PANEL_DIR, "launcher-*", "*.desktop")):
+        try:
+            plugin_id = int(path.split("launcher-")[1].split("/")[0])
+            cp = configparser.RawConfigParser(strict=False, interpolation=None)
+            cp.optionxform = str
+            cp.read(path, encoding="utf-8")
+            e = cp["Desktop Entry"]
+        except (ValueError, configparser.Error, KeyError, UnicodeDecodeError):
+            continue
+        out.setdefault(plugin_id, {"name": e.get("Name", ""),
+                                   "exec": os.path.basename((e.get("Exec", "") or " ").split()[0]),
+                                   "wmclass": e.get("StartupWMClass", "")})
+    return out
+
+
+def app_key(entry):
+    return norm(entry["wmclass"] or entry["name"])
+
+
+def panel_plugin_ids():
+    """[[plugin id, ...] per bar], in the order the panel lays them out."""
+    def query(prop):
+        try:
+            out = subprocess.run([XFCONF, "-c", "xfce4-panel", "-p", prop], capture_output=True,
+                                 text=True, timeout=3).stdout
+        except (OSError, subprocess.TimeoutExpired):
+            return []
+        # "Value is an array with N items:" then one value per line
+        return [int(line) for line in map(str.strip, out.splitlines()) if line.isdigit()]
+    return [query(f"/panels/panel-{n}/plugin-ids") for n in query("/panels")]
+
+
+def plugin_slots():
+    """{plugin id: [(x, y, w, h) on screen, ...]} read from the panel over AT-SPI: each bar's
+    plugin box has one child per plugin, in plugin-ids order."""
+    layouts = [ids for ids in panel_plugin_ids() if ids]
+    slots = {}
+    desk = Atspi.get_desktop(0)
+    for i in range(desk.get_child_count()):
+        app = desk.get_child_at_index(i)
+        if not app or app.get_name() != "xfce4-panel":
+            continue
+        queue = [app]
+        while queue:
+            node = queue.pop(0)
+            try:
+                n = node.get_child_count()
+            except GLib.Error:
+                continue
+            match = [ids for ids in layouts if len(ids) == n and n > 3]
+            if match:
+                kids = [node.get_child_at_index(k) for k in range(n)]
+                for plugin_id, kid in zip(match[0], kids):
+                    try:
+                        e = kid.get_extents(Atspi.CoordType.SCREEN)
+                    except GLib.Error:
+                        continue
+                    if e.width > 1:
+                        slots.setdefault(plugin_id, []).append((e.x, e.y, e.width, e.height))
+                layouts.remove(match[0])
+                continue
+            queue.extend(c for c in (node.get_child_at_index(k) for k in range(n)) if c)
+    return slots
+
+
+class Badges:
+    def __init__(self, app):
+        self.app = app
+        self.lit = set()        # app keys with an unseen notification
+        self.focused = ""       # norm(class + instance) of the focused window
+        self.dots = []
+        info = Gio.DBusNodeInfo.new_for_xml(BADGE_XML).interfaces[0]
+        app.bus.register_object("/menubar/badges", info, self.on_call, None, None)
+        Gio.bus_own_name_on_connection(app.bus, BADGE_BUS, Gio.BusNameOwnerFlags.NONE, None, None)
+        self.i3_connect()
+
+    def on_call(self, _c, _s, _p, _i, method, params, invocation):
+        if method == "Notified":
+            self.notified(params.unpack()[0])
+        invocation.return_value(None)
+
+    def owner(self, appname):
+        """The pinned app a notification came from, if any."""
+        a = norm(appname)
+        if not a:
+            return None
+        for entry in pinned_launchers().values():
+            if a in (norm(entry["name"]), norm(entry["exec"]), norm(entry["wmclass"])) \
+                    or norm(entry["name"]).startswith(a):
+                return app_key(entry)
+        return None
+
+    def notified(self, appname):
+        key = self.owner(appname)
+        if key and key not in self.focused:
+            self.lit.add(key)
+            self.redraw()
+
+    def seen(self, window_class, instance):
+        self.focused = norm(window_class) + norm(instance)
+        cleared = {k for k in self.lit if k and k in self.focused}
+        if cleared:
+            self.lit -= cleared
+            self.redraw()
+
+    def redraw(self):
+        for dot in self.dots:
+            dot.destroy()
+        self.dots = []
+        if not self.lit:
+            return
+        size = max(4, round(4 * self.app.scale))
+        launchers = pinned_launchers()
+        for plugin_id, places in plugin_slots().items():
+            entry = launchers.get(plugin_id)
+            if not entry or app_key(entry) not in self.lit:
+                continue
+            for x, y, w, h in places:
+                # centred under the icon (the last 44px of the slot; the first launcher carries
+                # extra left padding), in the gap between the bar and the windows
+                cx = x + w - min(w, round(44 * self.app.scale / 1.5)) // 2
+                dot = Gtk.Window(type=Gtk.WindowType.POPUP)
+                dot.set_type_hint(Gdk.WindowTypeHint.UTILITY)
+                dot.set_wmclass("menubar-badge", "Menubar-badge")
+                dot.get_style_context().add_class("menubar-badge")
+                dot.set_size_request(size, size)
+                dot.resize(size, size)
+                dot.move(cx - size // 2, y + h + round(2 * self.app.scale))
+                dot.show_all()
+                self.dots.append(dot)
+
+    # i3: watch window focus over its IPC socket
+    def i3_connect(self):
+        try:
+            path = subprocess.run([I3, "--get-socketpath"], capture_output=True, text=True, timeout=3).stdout.strip()
+            sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            sock.connect(path)
+        except (OSError, subprocess.TimeoutExpired):
+            GLib.timeout_add_seconds(5, lambda: self.i3_connect() and False)
+            return
+        payload = b'["window"]'
+        sock.sendall(b"i3-ipc" + struct.pack("<II", len(payload), 2) + payload)   # SUBSCRIBE
+        self.i3_sock, self.i3_buf = sock, b""
+        GLib.io_add_watch(sock.fileno(), GLib.PRIORITY_DEFAULT, GLib.IO_IN | GLib.IO_HUP, self.i3_read)
+
+    def i3_read(self, _fd, cond):
+        data = self.i3_sock.recv(65536) if cond & GLib.IO_IN else b""
+        if not data:
+            self.i3_sock.close()
+            GLib.timeout_add_seconds(2, lambda: self.i3_connect() and False)
+            return False
+        self.i3_buf += data
+        while len(self.i3_buf) >= 14:
+            length, kind = struct.unpack("<II", self.i3_buf[6:14])
+            if len(self.i3_buf) < 14 + length:
+                break
+            body, self.i3_buf = self.i3_buf[14:14 + length], self.i3_buf[14 + length:]
+            if kind == 0x80000003:   # window event
+                try:
+                    ev = json.loads(body)
+                except ValueError:
+                    continue
+                if ev.get("change") == "focus":
+                    props = (ev.get("container") or {}).get("window_properties") or {}
+                    self.seen(props.get("class", ""), props.get("instance", ""))
+        return True
+
+
+# ---- the daemon -----------------------------------------------------------------------------
+class App:
+    def __init__(self):
+        dpi = Gtk.Settings.get_default().get_property("gtk-xft-dpi")
+        self.scale = (dpi / 1024 / 96) if dpi and dpi > 0 else 1.0
+        provider = Gtk.CssProvider()
+        provider.load_from_data(css(self.scale).encode())
+        Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), provider,
+                                                 Gtk.STYLE_PROVIDER_PRIORITY_USER + 1)
+        self.popover = Popover(self)
+        self.bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+        self.sni_info = Gio.DBusNodeInfo.new_for_xml(SNI_XML).interfaces[0]
+        self.tailscale = TailscaleItem(self)
+        self.onepassword = OnePasswordItem(self)
+        self.clipboard = ClipboardItem(self)
+        self.badges = Badges(self)
+        self.proxies = {}   # tray Id -> ProxyItem
+        self.bus.signal_subscribe(WATCHER[0], WATCHER[2], None, WATCHER[1], None,
+                                  Gio.DBusSignalFlags.NONE, self.on_watcher_signal)
+        # (re)register whenever a tray appears, e.g. after the panel restarts
+        Gio.bus_watch_name_on_connection(self.bus, WATCHER[0], Gio.BusNameWatcherFlags.NONE,
+                                         self.on_tray, None)
+        # bar-icons resized a glyph: show the new one
+        os.makedirs(RESIZED, exist_ok=True)
+        self.resized = Gio.File.new_for_path(RESIZED).monitor_directory(Gio.FileMonitorFlags.NONE, None)
+        self.resized.connect("changed", lambda *_: self.icons_changed())
+        self.icons_pending = False
+        # apps we stand in for that modules/panel.nix doesn't list: their own icons stay hidden,
+        # also after something (a Home Manager switch) rewrites hidden-items
+        self.hide = set()
+        self.bus.signal_subscribe("org.xfce.Xfconf", "org.xfce.Xfconf", "PropertyChanged", "/org/xfce/Xfconf",
+                                  "xfce4-panel", Gio.DBusSignalFlags.NONE,
+                                  lambda *a: a[5][1].endswith("/hidden-items") and self.hide_originals())
+
+    def hide_originals(self):
+        """Add the Ids in self.hide to every tray's hidden-items that lacks one."""
+        if not self.hide:
+            return False
+        for ids in panel_plugin_ids():
+            for i in ids:
+                kind = subprocess.run([XFCONF, "-c", "xfce4-panel", "-p", f"/plugins/plugin-{i}"],
+                                      capture_output=True, text=True).stdout.strip()
+                if kind != "systray":
+                    continue
+                prop = f"/plugins/plugin-{i}/hidden-items"
+                names = xfconf_strings(prop)
+                missing = sorted(self.hide - set(names))
+                if missing:
+                    xfconf_strings(prop, names + missing)
+        return False
+
+    def icons_changed(self):
+        if not self.icons_pending:
+            self.icons_pending = True
+            GLib.timeout_add(200, self.reload_icons)
+
+    def reload_icons(self):
+        self.icons_pending = False
+        for item in [self.tailscale, self.onepassword, self.clipboard, *self.proxies.values()]:
+            item.emit("NewIcon")
+        return False
+
+    def on_tray(self, *_):
+        self.tailscale.register()
+        self.onepassword.register()
+        self.clipboard.register()
+        for p in self.proxies.values():
+            p.register()
+        self.scan()
+        GLib.timeout_add_seconds(5, self.revive_blueman)
+
+    def revive_blueman(self):
+        """blueman-tray registers its tray item once, at start, and never again: after the panel
+        restarts (monitor-layout-guard does that) Bluetooth would vanish from the bar. If it hasn't
+        re-registered by now, restart blueman-tray, which registers with the new tray."""
+        try:
+            res = self.bus.call_sync(WATCHER[0], WATCHER[1], "org.freedesktop.DBus.Properties", "Get",
+                                     GLib.Variant("(ss)", (WATCHER[2], "RegisteredStatusNotifierItems")),
+                                     None, Gio.DBusCallFlags.NONE, 2000, None)
+            items = res.unpack()[0]
+        except GLib.Error:
+            return False
+        running = subprocess.run(["pgrep", "-f", "/usr/bin/blueman-tray"], stdout=subprocess.DEVNULL).returncode == 0
+        if running and not any("/org/blueman/sni" in s for s in items):
+            subprocess.run(["pkill", "-f", "/usr/bin/blueman-tray"])
+            subprocess.Popen(["/usr/bin/blueman-tray"], start_new_session=True,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return False
+
+    def scan(self):
+        try:
+            res = self.bus.call_sync(WATCHER[0], WATCHER[1], "org.freedesktop.DBus.Properties", "Get",
+                                     GLib.Variant("(ss)", (WATCHER[2], "RegisteredStatusNotifierItems")),
+                                     None, Gio.DBusCallFlags.NONE, 2000, None)
+            for service in res.unpack()[0]:
+                self.consider(service)
+        except GLib.Error:
+            pass
+
+    def consider(self, service):
+        if service.startswith(self.bus.get_unique_name() + "/"):
+            return
+        bus_name, _, path = service.partition("/")
+        try:
+            res = self.bus.call_sync(bus_name, "/" + path if path else "/StatusNotifierItem",
+                                     "org.freedesktop.DBus.Properties", "Get", GLib.Variant("(ss)", (SNI, "Id")),
+                                     None, Gio.DBusCallFlags.NONE, 2000, None)
+            item_id = res.unpack()[0]
+        except GLib.Error:
+            return
+        if item_id in UNPROXIED or item_id.startswith("menubar-"):
+            return
+        if item_id not in PROXIED and item_id not in self.hide:
+            self.hide.add(item_id)
+            self.hide_originals()
+        if item_id in self.proxies:
+            if self.proxies[item_id].service != service:
+                self.proxies[item_id].retarget(service)
+        else:
+            self.proxies[item_id] = ProxyItem(self, service, item_id)
+            self.proxies[item_id].register()
+
+    def on_watcher_signal(self, _c, _s, _p, _i, signal, params):
+        service = params.unpack()[0]
+        if signal == "StatusNotifierItemRegistered":
+            GLib.timeout_add(500, lambda: self.consider(service) and False)
+        elif signal == "StatusNotifierItemUnregistered":
+            for proxy in self.proxies.values():
+                if proxy.service == service:
+                    proxy.gone()
+
+
+def main():
+    # one instance per session: a second start just exits
+    lock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        lock.bind(f"\0menubar-popovers-{os.getuid()}")
+    except OSError:
+        return 0
+    App()
+    Gtk.main()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

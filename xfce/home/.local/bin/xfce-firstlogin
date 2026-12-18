@@ -1,0 +1,45 @@
+#!/bin/sh
+# The first login on a machine set up by xfce/install.sh (or the ISO): the parts that need a
+# running session. Started from ~/.config/autostart/xfce-firstlogin.desktop, which it removes once
+# it has run. Safe to run again: xfce-firstlogin
+set -u
+log=${XDG_STATE_HOME:-$HOME/.local/state}/xfce-firstlogin.log
+mkdir -p "$(dirname "$log")"
+exec >>"$log" 2>&1
+echo "== $(date)"
+share=$HOME/.local/share/xfce-desktop
+
+# dconf: the dock's items and look, interface keys (theme, icons, cursor, 1.5x text)
+dconf load / <"$share/dconf.ini"
+
+# the wallpaper on every monitor, whatever the outputs are called on this machine
+wall=$HOME/.local/share/backgrounds/desktop-background-1.png
+for m in $(xrandr --listmonitors 2>/dev/null | awk 'NR>1 {print $NF}'); do
+  for w in 0 1 2 3; do
+    base=/backdrop/screen0/monitor$m/workspace$w
+    xfconf-query -c xfce4-desktop -p "$base/last-image" -n -t string -s "$wall" 2>/dev/null ||
+      xfconf-query -c xfce4-desktop -p "$base/last-image" -s "$wall"
+    xfconf-query -c xfce4-desktop -p "$base/image-style" -n -t int -s 5 2>/dev/null ||
+      xfconf-query -c xfce4-desktop -p "$base/image-style" -s 5
+  done
+done
+
+# icon caches for the icons this setup adds; the menu bar's glyph sizes (bar-icons apply also
+# sizes the volume, search and Control Centre glyphs)
+for t in hicolor Tango-Mac; do gtk-update-icon-cache -f -q -t "$HOME/.local/share/icons/$t" 2>/dev/null; done
+"$HOME/.local/bin/bar-icons" apply
+
+# user services: the menu bar popovers and light/dark by time of day
+systemctl --user daemon-reload
+systemctl --user import-environment DISPLAY XAUTHORITY 2>/dev/null
+systemctl --user enable --now menubar-popovers.service color-scheme-by-time.timer
+systemctl --user start color-scheme-by-time.service
+systemctl --user restart menubar-popovers.service
+
+# the dock and the icon theme pick up the dconf/icon changes
+pkill -x plank; (setsid plank >/dev/null 2>&1 &)
+xfconf-query -c xsettings -p /Net/IconThemeName -s Tango
+xfconf-query -c xsettings -p /Net/IconThemeName -s Tango-Mac
+
+rm -f "$HOME/.config/autostart/xfce-firstlogin.desktop"
+echo "done"

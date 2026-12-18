@@ -1,0 +1,9 @@
+#!/bin/sh
+# Light by day, dark by night, like Babbage (modules/appearance.nix): light from 07:00, dark from
+# 19:00. Sets the system color-scheme; title bars (follow-color-scheme), Ghostty, Chrome and GTK4
+# apps follow it.
+LIGHT_FROM=07 DARK_FROM=19
+h=$(date +%H)
+if [ "$h" -ge "$LIGHT_FROM" ] && [ "$h" -lt "$DARK_FROM" ]; then s=default; else s=prefer-dark; fi
+[ "$(gsettings get org.gnome.desktop.interface color-scheme)" = "'$s'" ] ||
+  gsettings set org.gnome.desktop.interface color-scheme "$s"
