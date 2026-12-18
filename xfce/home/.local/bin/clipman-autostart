@@ -1,3 +1,4 @@
 #!/bin/sh
-# Clipman at login, on the real screen only (the hidden voxl desktop on :10 shares autostart)
-case "$DISPLAY" in :0|:0.0) exec "$HOME/.local/bin/xfce4-clipman" ;; esac
+# Clipman at login, on the real screen only (the hidden voxl desktop on :10 shares autostart);
+# xfce4-clipman is /usr/local/bin's wrapper (no tray icon of its own, xfce/install.sh)
+case "$DISPLAY" in :0|:0.0) exec xfce4-clipman ;; esac

@@ -82,6 +82,18 @@ print(a["browser_download_url"], a["digest"].split(":", 1)[1])' "$2" "$3")
   flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
   flatpak install --system -y --noninteractive flathub org.telegram.desktop
 
+  # two small GTK shims, preloaded by wrappers in /usr/local/bin (ahead of /usr/bin on every
+  # PATH, so whatever starts them gets the wrapper): Clipman without its own tray icon (the menu
+  # bar's clipboard glyph opens it), the panel's start-menu icons at 24px instead of GTK's 16px
+  install -d /usr/local/lib/xfce-desktop
+  cc -shared -fPIC -O2 -o /usr/local/lib/xfce-desktop/clipman-no-tray.so "$repo/files/clipman/no-tray.c" -ldl
+  cc -shared -fPIC -O2 -o /usr/local/lib/xfce-desktop/menu-icons.so "$here/system/menu-icons.c" -ldl
+  for w in xfce4-clipman:clipman-no-tray xfce4-panel:menu-icons; do
+    printf '#!/bin/sh\n# %s with /usr/local/lib/xfce-desktop/%s.so preloaded (xfce/install.sh)\nexport LD_PRELOAD=/usr/local/lib/xfce-desktop/%s.so${LD_PRELOAD:+:$LD_PRELOAD}\nexec /usr/bin/%s "$@"\n' \
+      "${w%%:*}" "${w#*:}" "${w#*:}" "${w%%:*}" >"/usr/local/bin/${w%%:*}"
+    chmod 755 "/usr/local/bin/${w%%:*}"
+  done
+
   # Chrome: its own title bar (drawn like Chrome-Light/Dark) for new profiles
   install -d /opt/google/chrome
   printf '{"browser":{"custom_chrome_frame":true}}\n' >/opt/google/chrome/initial_preferences
@@ -103,10 +115,6 @@ user_home() {
   cp -a "$here/home/." "$home/"
   [ "$home" = /home/xfce ] || grep -rIl /home/xfce "$home/.config" "$home/.local/bin" \
     "$home/.local/share/applications" 2>/dev/null | xargs -r sed -i "s|/home/xfce|$home|g"
-  # the two GTK shims: Clipman without its own tray icon, the panel's menu icons at 24px
-  lib=$home/.local/share/babbage-menubar/lib
-  cc -shared -fPIC -O2 -o "$lib/clipman-no-tray.so" "$repo/files/clipman/no-tray.c" -ldl
-  cc -shared -fPIC -O2 -o "$lib/menu-icons.so" "$lib/menu-icons.c" -ldl
   # user services on from the first login (the links `systemctl --user enable` would make)
   u=$home/.config/systemd/user
   mkdir -p "$u/default.target.wants" "$u/timers.target.wants"

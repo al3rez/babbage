@@ -1,5 +1,0 @@
-#!/bin/bash
-# Clipman without its own tray icon (Babbage files/clipman/no-tray.c): the bar's clipboard glyph
-# (menubar-popovers) opens its menu instead.
-export LD_PRELOAD=$HOME/.local/share/babbage-menubar/lib/clipman-no-tray.so${LD_PRELOAD:+:$LD_PRELOAD}
-exec -a xfce4-clipman /usr/bin/xfce4-clipman "$@"

@@ -14,8 +14,8 @@ xfce/capture.sh                           # copy a live home's desktop settings 
 
 | Part | When | What |
 |---|---|---|
-| `install.sh --system` | ISO build (inside the image), or the first part of a plain run | apt repos (Grok Bot, Tailscale, 1Password, NordVPN; keys in `files/apt/`), the Debian packages, Chrome, ChatGPT, Slack, Ghostty (community Debian build), T3 Code nightly, Telegram (Flathub), Chrome's first-run prefs, the Grok Bot title-bar patch and its apt hook |
-| `install.sh --user NAME` | the ISO installer, for the account it creates (offline) | `home/` into the home folder (paths rewritten), the two GTK shims compiled, user services enabled, default apps, the bash prompt, the `nordvpn` group |
+| `install.sh --system` | ISO build (inside the image), or the first part of a plain run | apt repos (Grok Bot, Tailscale, 1Password, NordVPN; keys in `files/apt/`), the Debian packages, Chrome, ChatGPT, Slack, Ghostty (community Debian build), T3 Code nightly, Telegram (Flathub), Chrome's first-run prefs, the two GTK shims and their wrappers in `/usr/local/bin`, the Grok Bot title-bar patch and its apt hook |
+| `install.sh --user NAME` | the ISO installer, for the account it creates (offline) | `home/` into the home folder (paths rewritten), user services enabled, default apps, the bash prompt, the `nordvpn` group |
 | `xfce-firstlogin` | once, at the first login (autostart, removes itself) | dconf (dock items, interface keys), the wallpaper on every monitor whatever the outputs are called, icon caches, the menu bar's icon sizes, user services started; log in `~/.local/state/xfce-firstlogin.log` |
 
 ## What it looks like
@@ -29,7 +29,7 @@ xfce/capture.sh                           # copy a live home's desktop settings 
 | Scale | 144 DPI (1.5×); text-scaling-factor 1.5 for apps that read it (NordVPN's Flutter app) | `/Xft/DPI`, `xfce-desktop/dconf.ini` |
 | Wallpaper | `desktop-background-1.png` on every monitor and workspace, zoomed | `home/.local/share/backgrounds`, set by `xfce-firstlogin` |
 | Dock | Plank at the bottom, always shown, 48 px: Thunar, Chrome, Slack, 1Password, Ghostty, Grok Bot, NordVPN, T3 Code, ChatGPT; every icon fitted to 87.5% of its square (Grok Bot's) | `home/.config/plank/dock1/launchers`, `dconf.ini`, `home/.local/share/icons/hicolor` |
-| Start menu | the Cursor cube; its icons at 24 px instead of GTK's forced 16 px (`menu-icons.c`, preloaded into the panel by the `~/.local/bin/xfce4-panel` wrapper) | `home/.local/share/babbage-menubar/lib/menu-icons.c` |
+| Start menu | the Cursor cube; its icons at 24 px instead of GTK's forced 16 px (`menu-icons.c`, preloaded into the panel by the `/usr/local/bin/xfce4-panel` wrapper) | `system/menu-icons.c` |
 | Wheel on the desktop | scrolls, doesn't switch workspaces | `xfwm4` `/general/scroll_workspaces = false` |
 | Ghostty | `window-decoration = server` (the Chrome title bar), `window-theme = system`, tabs like iTerm2's classic tab bar in light and dark | `home/.config/ghostty/` |
 | Bash prompt | Babbage's: directory, git branch, venv, exit code, duration, `❯` | `../files/bash/prompt.sh` |
@@ -42,7 +42,7 @@ search (xfce4-appfinder), Control Centre (XFCE Settings) and the clock (`Sat Dec
 | Part | What | Where |
 |---|---|---|
 | Tray popovers | Babbage's `menubar-popovers`: every tray app as a flat white glyph with a macOS-style popover (Tailscale, 1Password, Wi-Fi, Bluetooth, Telegram, NordVPN, Steam, any other); runs on Debian's Python/GTK as a user service | `home/.local/share/babbage-menubar/menubar-popovers`, `home/.config/systemd/user/menubar-popovers.service` |
-| Clipboard | Clipman, without its own colour tray icon (`files/clipman/no-tray.c` preloaded by the `xfce4-clipman` wrapper); the bar's clipboard glyph opens its history | `home/.local/bin/xfce4-clipman` |
+| Clipboard | Clipman, without its own colour tray icon (`files/clipman/no-tray.c` preloaded by `/usr/local/bin/xfce4-clipman`; its legacy icon is also hidden in the tray); the bar's clipboard glyph opens its history | `install.sh`, `xfce4-panel.xml` |
 | Wi-Fi | nm-applet in indicator mode so the white glyph replaces it | `home/.config/autostart/nm-applet.desktop` |
 | Icon sizes | every glyph at one optical size, the way macOS draws SF Symbols: a round glyph `tray-size` px across (16 pt circle per Apple's menu bar extras; 22 px here), glyphs measured by `glyph_size.py`; volume, search and Control Centre by the same rule (`bar-glyphs`), hand corrections in `icon-sizes.json`. `bar-icons` opens Babbage's sizer, `bar-icons apply` redraws | `home/.local/share/babbage-menubar/` |
 | Colour tray icons hidden | 1Password, Steam, Slack, Bluetooth, Wi-Fi, Deskflow, the "EN" input icon | `xfce4-panel.xml` `plugin-6` |

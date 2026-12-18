@@ -117,6 +117,7 @@
         <value type="string" value="slack"/>
         <value type="string" value="deskflow"/>
         <value type="string" value="wi-fi network connection “alb_5g” active: alb_5g (73%)"/>
+        <value type="string" value="clipman"/>
       </property>
     </property>
     <property name="plugin-21" type="string" value="pulseaudio">

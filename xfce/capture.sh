@@ -43,8 +43,6 @@ files="
 .local/bin/color-scheme-by-time
 .local/bin/menubar-popovers
 .local/bin/bar-icons
-.local/bin/xfce4-clipman
-.local/bin/xfce4-panel
 .local/bin/clipman-autostart
 .local/bin/1password-autostart
 .local/bin/nordvpn-link
@@ -81,7 +79,7 @@ for d in $dirs; do
   [ -d "$d" ] || { echo "missing: $d" >&2; continue; }
   rm -rf "${dst:?}/$d"; mkdir -p "$dst/$d"
   # no build output or caches: install.sh builds the shims, GTK rebuilds icon caches
-  tar -C "$d" --exclude='*.so' --exclude=__pycache__ --exclude=icon-theme.cache -cf - . | tar -C "$dst/$d" -xf -
+  tar -C "$d" --exclude='*.so' --exclude='menu-icons.c' --exclude=__pycache__ --exclude=icon-theme.cache -cf - . | tar -C "$dst/$d" -xf -
 done
 for i in $icons; do
   for p in .local/share/icons/hicolor/*/apps/$i.png .local/share/icons/hicolor/*/apps/$i.svg; do

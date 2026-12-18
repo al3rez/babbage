@@ -229,6 +229,14 @@ def main():
                 "dock items": "dconf read /net/launchpad/plank/docks/dock1/dock-items",
                 "processes": "pgrep -lx 'plank|xfce4-panel|xfwm4|xfce4-clipman' | awk '{print $2}' | sort | xargs",
                 "user services": "systemctl --user is-active menubar-popovers.service color-scheme-by-time.timer | xargs",
+                "first-login log": "tail -n 8 ~/.local/state/xfce-firstlogin.log | tr '\\n' '|'",
+                "wallpaper keys": "xfconf-query -c xfce4-desktop -l -v | grep last-image | grep -v xfce-shapes | head -3 | tr '\\n' '|'",
+                "monitors": "DISPLAY=:0 xrandr --listmonitors | tr '\\n' '|'",
+                "plank": "pgrep -a plank || echo none",
+                "clipman": "for p in $(pgrep -x xfce4-clipman); do tr '\\0' '\\n' </proc/$p/environ | grep LD_PRELOAD; ps -o args= -p $(ps -o ppid= -p $p); done; pgrep -ax xfce4-clipman",
+                "panel shim": "for p in $(pgrep -x xfce4-panel); do tr '\\0' '\\n' </proc/$p/environ | grep LD_PRELOAD; done",
+                "tray legacy": "xfconf-query -c xfce4-panel -p /plugins/plugin-6/known-legacy-items | tail -n +3 | xargs",
+                "tray items": "xfconf-query -c xfce4-panel -p /plugins/plugin-6/known-items | tail -n +3 | xargs",
                 "apps": "for b in google-chrome ghostty slack grok-bot 1password nordvpn-gui chatgpt tailscale; do command -v $b >/dev/null || printf 'missing:%s ' $b; done; flatpak info org.telegram.desktop >/dev/null || printf 'missing:telegram '; echo checked",
             }
             # the serial login is the same user; reach the desktop session's bus
