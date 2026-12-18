@@ -34,7 +34,6 @@ network-manager-gnome
 # bootstrap.sh needs these before it can install anything else
 git
 curl
-python3
 ca-certificates
 xz-utils
 dbus-user-session

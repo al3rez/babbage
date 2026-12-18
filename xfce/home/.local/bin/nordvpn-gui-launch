@@ -1,9 +1,0 @@
-#!/bin/sh
-# NordVPN's app, with the nordvpn group it needs to reach its service. Once the session has the
-# group (any login after joining it) it starts directly, so it keeps the user's own primary group
-# and the desktop portal can read its settings (dark mode, text scaling). Before that, sg adds the
-# group, at the cost of the portal settings.
-if id -nG | tr ' ' '\n' | grep -qx nordvpn; then
-  exec /usr/bin/nordvpn-gui "$@"
-fi
-exec /usr/bin/sg nordvpn -c /usr/bin/nordvpn-gui

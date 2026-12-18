@@ -1,6 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=Title bars for frameless apps
-Exec=/home/xfce/.local/bin/force-titlebars
-NoDisplay=true
-X-GNOME-Autostart-enabled=true

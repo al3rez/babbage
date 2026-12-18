@@ -1,6 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=Title bars follow light/dark
-Exec=/home/xfce/.local/bin/follow-color-scheme
-NoDisplay=true
-X-GNOME-Autostart-enabled=true

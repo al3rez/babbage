@@ -7,8 +7,7 @@
 #      this repo, into rootfs.tar.zst
 #   2. live-build makes a small live system around it (iso/live) that boots into
 #      babbage-install, which asks a few questions and unpacks that image onto a disk
-# The image already has the XFCE desktop's packages and apps (xfce/install.sh --system); the
-# installer sets up the new user's home (xfce/install.sh --user) and the first login finishes it.
+# The first login on the installed system runs bootstrap.sh for the rest (Nix, Home Manager).
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -53,7 +52,6 @@ mmdebstrap \
   --customize-hook='echo LANG=en_US.UTF-8 >"$1/etc/default/locale"' \
   --customize-hook="cp -R --preserve=mode,timestamps '$here/target/.' \"\$1/\"" \
   --customize-hook="mkdir -p \"\$1/usr/share/babbage\" && cp -a '$work/repo' \"\$1/usr/share/babbage/repo\"" \
-  --customize-hook='chroot "$1" sh /usr/share/babbage/repo/xfce/install.sh --system' \
   --customize-hook='rm -f "$1/etc/apt/apt.conf.d/99mmdebstrap"' \
   --customize-hook=': >"$1/etc/machine-id"; rm -f "$1/var/lib/dbus/machine-id" "$1/etc/hostname"' \
   trixie "$work/config/includes.binary/babbage/rootfs.tar.zst" \

@@ -1,9 +1,0 @@
-[Unit]
-Description=Switch light/dark at 07:00 and 19:00 (and at login)
-[Timer]
-OnCalendar=*-*-* 07:00:00
-OnCalendar=*-*-* 19:00:00
-OnStartupSec=5
-Persistent=true
-[Install]
-WantedBy=timers.target

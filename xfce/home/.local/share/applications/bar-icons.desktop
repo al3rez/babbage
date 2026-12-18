@@ -1,7 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=Bar Icon Sizes
-Comment=Change the size of each icon on the menu bar
-Exec=/home/xfce/.local/bin/bar-icons
-Icon=preferences-desktop-icons
-Categories=Settings;

@@ -107,31 +107,27 @@ home-manager switch --impure --flake ~/.config/home-manager#generic   # or #al3r
 
 ## The plain XFCE desktop
 
-`xfce/` is a separate, non-Nix desktop and what the ISO installs: the Grok Bot VM's XFCE look
-(WhiteSur-Light, Plank dock), Chrome-style title bars on every window (light by day, dark by
-night), Babbage's menu bar with the Cursor cube as its menu, and the apps (Chrome, Ghostty, Slack,
-Grok Bot, ChatGPT, T3 Code, 1Password, NordVPN, Tailscale, Telegram). Every setting is listed in
-[xfce/README.md](xfce/README.md); `sudo ./xfce/install.sh <user>` sets it up on an existing Debian 13.
+The non-Nix XFCE desktop that used to live in `xfce/` (the Grok Bot VM look, Chrome-style title
+bars, this menu bar, Plank dock) is its own project now, with its own installer ISO:
+[al3rez/grokbot-vm](https://github.com/al3rez/grokbot-vm).
 
 ## The ISO
 
 Babbage's installer works like [Omarchy's](https://github.com/omacom-io/omarchy-iso). It boots
 into a few questions (keyboard, name, username, password, computer name, timezone, disk, and
 whether to encrypt it; encryption is on by default and uses the same password), then writes a
-prebuilt Debian 13 + Xfce system to the disk. No network is needed to install. The image already
-has the XFCE desktop and its apps (`xfce/install.sh --system`, run while building); the installer
-sets up the new account's home, and the first login finishes it (wallpaper on every monitor, dock,
-menu bar). `babbage-setup` (Nix + i3) is still there to run by hand. UEFI only; turn Secure Boot off.
+prebuilt Debian 13 + Xfce system to the disk. No network is needed to install. The first login
+opens a terminal that runs `bootstrap.sh generic` (that part needs internet, 10-30 minutes),
+then logs out so the i3 session starts. UEFI only; turn Secure Boot off.
 
 | Piece | Where |
 |---|---|
 | Build on Debian 13 as root: mmdebstrap builds the installed system (`iso/packages` + this repo, cloned to `/usr/share/babbage/repo`) as `rootfs.tar.zst`, live-build wraps it in a small live system | `iso/build` |
 | Build without root: the same thing inside Debian's cloud image in QEMU/KVM (`KEEP=1` keeps the builder VM for the next run) | `iso/build-in-vm` |
 | The installer: questions with gum, GPT (ESP, `/boot`, root), LUKS2, unpack, user, GRUB. A volume labelled `BABBAGECFG` with an `install.conf` makes it unattended | `iso/live/config/includes.chroot/usr/local/bin/babbage-install` |
-| The XFCE desktop: image part, the new user's home, first login | `xfce/install.sh --system`, `--user`, `xfce/home/.local/bin/xfce-firstlogin` |
-| The Nix/i3 edition, by hand after installing | `iso/target/usr/local/bin/babbage-setup` |
+| First-login setup (autostarted once, removed when bootstrap succeeds) | `iso/target/usr/local/bin/babbage-setup` |
 | Boot menu splash in the identity's colours | `iso/mksplash.py` |
-| End-to-end test in QEMU (UEFI, no root): unattended encrypted install, unlock, boot, checks over serial, login-screen screenshot; `--full` also logs in, waits for the first-login setup and checks the desktop | `iso/test` |
+| End-to-end test in QEMU (UEFI, no root): unattended encrypted install, unlock, boot, checks over serial, login-screen screenshot; `--full` also logs in and runs the first-login setup | `iso/test` |
 
 ```sh
 iso/build-in-vm   # -> iso/out/babbage-<date>-amd64.iso (+ .sha256)

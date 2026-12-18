@@ -203,13 +203,11 @@ EOF
   chroot "$target" useradd -m -s /bin/bash -c "$FULLNAME" -G "${groups%,}" "$USERNAME"
   printf '%s:%s\n' "$USERNAME" "$PASSWORD" | chroot "$target" chpasswd
   chroot "$target" passwd -q -l root
-  # the repo (a clone of github.com/al3rez/babbage), and the XFCE desktop in the new user's home:
-  # settings, themes, menu bar, dock, scripts; the first login finishes it (xfce-firstlogin).
-  # babbage-setup (the Nix/i3 edition) stays available to run by hand.
+  # Babbage itself (a clone of github.com/al3rez/babbage) and the first-login setup
   home=$target/home/$USERNAME
   mkdir -p "$home/.config/autostart"
   cp -a "$target/usr/share/babbage/repo" "$home/.config/home-manager"
-  chroot "$target" sh /usr/share/babbage/repo/xfce/install.sh --user "$USERNAME"
+  cp "$target/usr/share/babbage/babbage-setup.desktop" "$home/.config/autostart/"
   chroot "$target" chown -R "$USERNAME:$USERNAME" "/home/$USERNAME/.config"
 
   chroot "$target" update-initramfs -u -k all
@@ -233,7 +231,7 @@ step "Writing Debian 13 + XFCE" unpack
 step "Setting up $USERNAME, boot and encryption" configure
 step "Finishing" finish
 echo
-title "Done. Reboot and log in: the desktop finishes setting itself up at the first login."
+title "Done. Babbage finishes setting itself up at your first login (needs internet)."
 
 if [ "$unattended" = yes ]; then
   systemctl "$FINISH"
