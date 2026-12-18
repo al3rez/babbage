@@ -186,6 +186,9 @@ def main():
         vm.send(USER + "\r")
         vm.expect("Password:", 30)
         vm.send(PASSWORD + "\r")
+        # the desktop's bash prompt ends in ❯ (files/bash/prompt.sh); use a plain one for the checks
+        vm.expect("\u276f", 30)
+        vm.send("PROMPT_COMMAND=; PS1='$ '\r")
         vm.expect("$ ", 30)
         checks = {
             "system": "systemctl is-system-running --wait",
