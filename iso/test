@@ -48,7 +48,7 @@ class VM:
         self.tmp, self.name = tmp, name
         self.qmp_path, self.serial_path = f"{tmp}/{name}.qmp", f"{tmp}/{name}.serial"
         code, _ = ovmf()
-        cmd = ["qemu-system-x86_64", "-enable-kvm", "-machine", "q35", "-cpu", "host", "-smp", "4", "-m", "6G",
+        cmd = ["qemu-system-x86_64", "-enable-kvm", "-machine", "q35", "-cpu", "host", "-smp", str(min(os.cpu_count(), 8)), "-m", "8G",
                "-drive", f"if=pflash,format=raw,readonly=on,file={code}",
                "-drive", f"if=pflash,format=raw,file={tmp}/vars.fd",
                "-nic", "user,model=virtio-net-pci", "-vga", "virtio", "-display", "none",
@@ -107,7 +107,7 @@ class VM:
                 raise SystemExit(f"{self.name}: VM exited while waiting for {text!r}")
             self.read()
         self.screenshot(f"{self.name}-timeout")
-        raise SystemExit(f"{self.name}: no {text!r} within {timeout}s (screenshot and serial log in {out})")
+        raise Timeout(f"{self.name}: no {text!r} within {timeout}s (screenshot and serial log in {out})")
 
     def send(self, text):
         self.serial.sendall(text.encode())
@@ -143,6 +143,10 @@ class VM:
         if self.proc.poll() is None:
             self.cmd("quit")
             self.proc.wait(30)
+
+
+class Timeout(Exception):
+    pass
 
 
 def step(text):
@@ -249,4 +253,7 @@ def main():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-main()
+try:
+    main()
+except Timeout as e:
+    raise SystemExit(str(e))
