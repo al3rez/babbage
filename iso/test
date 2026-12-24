@@ -216,16 +216,21 @@ def main():
             time.sleep(40)
             vm.screenshot("setup-terminal")
             vm.type(PASSWORD + "\n")  # sudo, in the setup terminal
-            # babbage-setup prints this line when bootstrap.sh succeeds; read its log over serial
-            for _ in range(240):
-                time.sleep(15)
-                tail = vm.run(f"tail -n 3 /home/{USER}/.local/state/babbage-setup.log 2>/dev/null; "
-                              f"test -e /home/{USER}/.config/autostart/babbage-setup.desktop && echo PENDING || echo FINISHED", 60)
-                if "FINISHED" in tail:
-                    break
-            else:
-                vm.screenshot("setup-timeout")
-                raise SystemExit("bootstrap.sh didn't finish within an hour")
+            # babbage-setup removes its autostart entry when bootstrap.sh succeeds. The VM is
+            # busy downloading and building meanwhile, so a slow answer on serial is fine.
+            deadline = time.time() + 90 * 60
+            state = ""
+            while time.time() < deadline and state not in ("FINISHED", "FAILED"):
+                time.sleep(30)
+                try:
+                    state = vm.run(f"pgrep -u {USER} -f home-manager/bootstrap.sh >/dev/null && echo RUNNING || "
+                                   f"{{ test -e /home/{USER}/.config/autostart/babbage-setup.desktop && echo FAILED || echo FINISHED; }}", 300).split()[-1]
+                except Timeout:
+                    continue
+            if state != "FINISHED":
+                vm.screenshot("setup-failed")
+                log = vm.run(f"tail -n 40 /home/{USER}/.local/state/babbage-setup.log", 300)
+                raise SystemExit(f"bootstrap.sh {'failed' if state == 'FAILED' else 'did not finish in 90 minutes'}:\n{log}")
             vm.screenshot("setup-done")
             step("bootstrap.sh finished; logging out and back in")
             vm.type("\n")  # "Press Enter to log out"
