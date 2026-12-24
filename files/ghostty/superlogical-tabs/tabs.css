@@ -26,26 +26,14 @@ tabbar tab:hover {
   background-color: rgba(255, 255, 255, 0.05);
 }
 
-tabbar tab:selected {
-  background-color: rgba(255, 255, 255, 0.03);
-  background-image: linear-gradient(
-    to bottom,
-    rgba(255, 255, 255, 0.16),
-    rgba(255, 255, 255, 0.08)
-  );
-  box-shadow: inset 0 -4px 12px -4px rgba(255, 255, 255, 0.08),
-              inset 0 1px 3px rgba(255, 255, 255, 0.06),
-              0 8px 8px -3px rgba(0, 0, 0, 0.10),
-              0 3px 3px -1px rgba(0, 0, 0, 0.10);
-}
-
+/* active tab: the same solid black as the XFCE top bar (modules/panel.nix), white text like the bar's */
+tabbar tab:selected,
 tabbar tab:selected:hover {
-  background-color: rgba(255, 255, 255, 0.05);
-  background-image: linear-gradient(
-    to bottom,
-    rgba(255, 255, 255, 0.19),
-    rgba(255, 255, 255, 0.10)
-  );
+  background-color: #000000;
+  background-image: none;
+  color: #ffffff;
+  box-shadow: 0 8px 8px -3px rgba(0, 0, 0, 0.10),
+              0 3px 3px -1px rgba(0, 0, 0, 0.10);
 }
 
 /* The reference uses open space rather than dividers between tabs. */

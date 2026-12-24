@@ -57,7 +57,9 @@
 # colours: omp's light theme by day, its dark theme by night, following the system colour
 # scheme that modules/appearance.nix switches by the clock (themes/omp-light, themes/omp-dark)
 theme = light:omp-light,dark:omp-dark
-font-family = TX-02
+# Input Mono (input.djr.com, personal-use licence): not in nixpkgs without acceptLicense, so it is
+# installed by hand into ~/.local/share/fonts/InputMono, like TX-02
+font-family = Input Mono
 font-size = 10
 window-padding-x = 10
 window-padding-y = 8
